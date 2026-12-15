@@ -1,0 +1,4 @@
+# written by scripts/homelab-wizard.sh: addresses of the homelab, never committed
+homelab.env
+kubeconfig*
+*.key
