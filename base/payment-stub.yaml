@@ -1,0 +1,40 @@
+# Stand-in payment provider, reached by sales only. Latency and failure rate are set per demo in the overlay.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payment-stub
+  labels: {app: payment-stub}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: payment-stub}
+  template:
+    metadata:
+      labels: {app: payment-stub}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001}
+      containers:
+        - name: payment-stub
+          image: localhost/ticket/payment-stub:7c62f0b
+          imagePullPolicy: Never
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: management, containerPort: 8081}
+          env:
+            - {name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70"}
+            - {name: STUB_LATENCY, value: "100ms"}
+            - {name: STUB_FAILURE_RATE, value: "0"}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 2
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: payment-stub
+spec:
+  selector: {app: payment-stub}
+  ports: [{name: http, port: 8080}]

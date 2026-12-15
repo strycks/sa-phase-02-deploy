@@ -1,0 +1,13 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - gateway.yaml
+  - sales.yaml
+  - identity.yaml
+  - catalogue.yaml
+  - waiting-room.yaml
+  - payment-stub.yaml
+configMapGenerator:
+  # a new hash on every config change rolls the gateway pods
+  - name: gateway
+    files: [gateway/nginx.conf, gateway/tracing.conf]

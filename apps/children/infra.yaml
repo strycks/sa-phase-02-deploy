@@ -1,0 +1,23 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: infra
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  project: default
+  source:
+    repoURL: git@github.com:strycks/sa-phase-02-deploy.git
+    targetRevision: feat/k3s-gitops
+    path: infra
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: ticket
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    # the operators' CRDs may not exist yet on the first sync: retry until they do
+    syncOptions: [SkipDryRunOnMissingResource=true]
+    retry:
+      limit: 20
+      backoff: {duration: 10s, factor: 2, maxDuration: 3m}

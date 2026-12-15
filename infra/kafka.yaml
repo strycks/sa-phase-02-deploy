@@ -1,0 +1,46 @@
+# Kafka under Strimzi: one node, both broker and controller (KRaft). Settings follow sa-phase-02's compose file.
+# Going to 3 nodes later: replicas: 3 here, the replication factors and min.insync.replicas below to 3 and 2,
+# and CATALOGUE_/WAITING_ROOM_KAFKA_REPLICATION_FACTOR to 3 in the services.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaNodePool
+metadata:
+  name: dual
+  labels:
+    strimzi.io/cluster: events
+spec:
+  replicas: 1
+  roles: [controller, broker]
+  storage:
+    type: persistent-claim
+    class: local-path
+    size: 5Gi
+    deleteClaim: true
+  jvmOptions:
+    -Xms: 512m
+    -Xmx: 768m
+  resources:
+    requests: {cpu: 250m, memory: 1Gi}
+    limits: {memory: 1536Mi}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: events
+spec:
+  kafka:
+    listeners:
+      - name: plain
+        port: 9092
+        type: internal
+        tls: false
+    config:
+      auto.create.topics.enable: false
+      # an Event snapshot is guarded at 12 MiB by sales; room for the record batch overhead
+      message.max.bytes: 16777216
+      replica.fetch.max.bytes: 16777216
+      offsets.topic.replication.factor: 1
+      transaction.state.log.replication.factor: 1
+      transaction.state.log.min.isr: 1
+      default.replication.factor: 1
+      min.insync.replicas: 1
+      group.initial.rebalance.delay.ms: 0

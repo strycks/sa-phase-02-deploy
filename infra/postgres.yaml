@@ -1,0 +1,38 @@
+# PostgreSQL: 3 instances, one per node, under CloudNativePG. Mirrors sa-phase-02's HA overlay (ADR 0007):
+# one synchronous standby, not strict, so a primary kill loses no acknowledged commit while a standby is up,
+# and the primary keeps accepting writes if none is. Services connect to ticket-db-rw, which follows the primary.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: ticket-db
+spec:
+  instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:18-minimal-trixie
+  primaryUpdateStrategy: unsupervised
+  postgresql:
+    parameters:
+      max_connections: "200"
+      shared_buffers: 256MB
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: preferred
+  bootstrap:
+    initdb:
+      database: ticket
+      owner: ticket
+      # each service's role and schema, as deploy/postgres/init.sql; created by scripts/secrets.sh
+      postInitApplicationSQLRefs:
+        secretRefs:
+          - name: ticket-db-init
+            key: init.sql
+  storage:
+    storageClass: local-path
+    size: 5Gi
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required
+    topologyKey: kubernetes.io/hostname
+  resources:
+    requests: {cpu: 500m, memory: 1Gi}
+    limits: {memory: 1536Mi}

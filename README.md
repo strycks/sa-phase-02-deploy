@@ -19,15 +19,22 @@ timeouts. That is a demo-only setting: never copy it to a real cluster. PostgreS
 ## Setup
 
 ```sh
-scripts/homelab-wizard.sh   # walks you through the OpenStack project, network and VMs; writes homelab.env
+scripts/homelab-wizard.sh   # OpenStack project, network and the 3 VMs; writes homelab.env
+scripts/images.sh           # build the service images from ../sa-phase-02 and import them on every node
+export KUBECONFIG=~/.kube/k3s-demo.yaml
+scripts/bootstrap.sh        # Argo CD, repository access, Secrets, then the root Application
 ```
 
-Planned layout, filled in as the cluster comes up:
+## Layout
 
-```
-apps/            Argo CD app-of-apps
-base/            the 6 services (Kustomize)
-infra/           CloudNativePG, Strimzi, Redis, Secrets
-overlays/demo/   replica counts and env for the demo
-demo.sh          fault sequence and invariant check
-```
+| Path | What | Synced by |
+| --- | --- | --- |
+| `apps/root.yaml` | App of apps, applied once by `bootstrap.sh` | `kubectl apply` |
+| `apps/children/` | One Application per component, ordered by sync wave | Argo CD (`root`) |
+| `infra/` | CloudNativePG cluster, Strimzi Kafka, Redis, Jaeger | Argo CD (`infra`) |
+| `base/` | Gateway and the five services | via `overlays/demo` |
+| `overlays/demo/` | Replica counts and env of the demo | Argo CD (`ticket`) |
+| `scripts/` | Wizard, image build, bootstrap, Secrets, generators | by hand |
+
+`base/gateway/` and the four Spring manifests in `base/` are generated (`sync-gateway.sh`, `render-base.sh`):
+edit the scripts, not the files. Secrets never enter git: `scripts/secrets.sh` creates them in the cluster.
