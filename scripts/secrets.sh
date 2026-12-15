@@ -53,6 +53,8 @@ else
   for svc in sales identity catalogue; do
     sql+="CREATE ROLE $svc LOGIN PASSWORD '${PW[$svc]}';"$'\n'
     sql+="CREATE SCHEMA $svc AUTHORIZATION $svc;"$'\n'
+    # CloudNativePG revokes CONNECT on the app database from PUBLIC, which the postgres image does not
+    sql+="GRANT CONNECT ON DATABASE ticket TO $svc;"$'\n'
   done
   kubectl -n "$NS" create secret generic ticket-db-init --from-literal=init.sql="$sql" >/dev/null
   echo "created ticket-db-init"

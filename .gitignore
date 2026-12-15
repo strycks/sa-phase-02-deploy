@@ -2,3 +2,4 @@
 homelab.env
 kubeconfig*
 *.key
+results/
