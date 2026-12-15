@@ -12,6 +12,7 @@ spec:
     metadata:
       labels: {app: payment-stub}
     spec:
+      enableServiceLinks: false
       securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001}
       containers:
         - name: payment-stub

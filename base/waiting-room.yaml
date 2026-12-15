@@ -16,6 +16,8 @@ spec:
         prometheus.io/port: "8081"
         prometheus.io/path: /actuator/prometheus
     spec:
+      # no Docker-link env: Service "redis" would inject REDIS_PORT=tcp://..., which Spring reads as the port
+      enableServiceLinks: false
       securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
       topologySpreadConstraints:
         - maxSkew: 1
