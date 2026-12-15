@@ -68,6 +68,7 @@ PY
 sale)
   RUN=${1:-1}; RATE=${2:-50}
   tokens=results/tokens-$RUN.json
+  mkdir -p "results/sale-$RUN"
   # access tokens live 5 minutes (ADR 0006): take them right before the sale, and keep the sale under that
   k6 run -q -e API=v2 -e BASE_URL="$BASE_URL" -e COUNT=1000 -e FIRST=4001 -e TOKENS_FILE="$PWD/$tokens" \
     "$APP/loadtest/k6/tokens.js"
