@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source homelab.env
 export KUBECONFIG=${KUBECONFIG:-$HOME/.kube/k3s-demo.yaml}
-for n in 1 2 3; do
+for n in ${NODES:-1 2 3}; do
   v="FIP_$n"; fip=${!v}
   echo "k3s-$n: config.yaml.d"
   ssh "$SSH_USER@$fip" 'sudo mkdir -p /etc/rancher/k3s/config.yaml.d'
@@ -14,7 +14,8 @@ for n in 1 2 3; do
   done
   ssh "$SSH_USER@$fip" 'sudo mkdir -p /etc/systemd/journald.conf.d'
   ssh "$SSH_USER@$fip" "sudo tee /etc/systemd/journald.conf.d/volatile.conf >/dev/null" <node/journald-volatile.conf
-  ssh "$SSH_USER@$fip" 'sudo systemctl restart systemd-journald'
+  # journald's restart can drop the D-Bus connection and report a failure although it restarted
+  ssh "$SSH_USER@$fip" 'sudo systemctl restart systemd-journald' || ssh "$SSH_USER@$fip" 'systemctl is-active systemd-journald'
   [[ ${JOURNAL_ONLY:-} ]] && continue
   ssh "$SSH_USER@$fip" 'sudo systemctl restart k3s'
   # another node's API answers while this one restarts
