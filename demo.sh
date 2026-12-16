@@ -116,7 +116,9 @@ check)
   psql_primary -v events="Loadtest Hot Sale $RUN" <"$APP/loadtest/sql/invariants-v2.sql"
   ;;
 watch)
-  # one line a second, for the projector and as the fault's timeline (tee it to a file to keep it)
+  # one line a second, for the projector and as the fault's timeline (tee it to a file to keep it);
+  # a failing probe or an API stall must not end it
+  set +e
   while true; do
     probe=$(curl -s -o /dev/null -m 2 -w '%{http_code} %{time_total}' "$BASE_URL/api/v1/events" || true)
     redis=""

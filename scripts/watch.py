@@ -25,10 +25,15 @@ def node_ready(n):
 pods = [o for o in objs if o["kind"] == "Pod" and not o["metadata"].get("deletionTimestamp")]
 
 
+def pod_ready(p):
+    # the Ready condition, which the node controller turns False on a dead node; container statuses keep their
+    # last report from the kubelet, which is gone
+    return any(c["type"] == "Ready" and c["status"] == "True" for c in p["status"].get("conditions", []))
+
+
 def count(pred):
     matching = [p for p in pods if pred(p["metadata"].get("labels", {}))]
-    ready = sum(1 for p in matching if all(c.get("ready") for c in p["status"].get("containerStatuses", [{}])))
-    return f"{ready}/{len(matching)}"
+    return f"{sum(1 for p in matching if pod_ready(p))}/{len(matching)}"
 
 
 node_part = " ".join(f"{n['metadata']['name']}:{'up' if node_ready(n) else 'DOWN'}" for n in nodes)
