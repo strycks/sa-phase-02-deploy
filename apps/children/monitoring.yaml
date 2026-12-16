@@ -42,14 +42,18 @@ spec:
           admin:
             existingSecret: grafana-admin
           grafana.ini:
+            paths: {data: /var/lib/grafana-mem}
             auth.anonymous: {enabled: true, org_role: Viewer}
             dashboards: {default_home_dashboard_path: /tmp/dashboards/failover.json}
-          # first start runs hundreds of SQLite migrations, each an fsync on the HDD: minutes, not seconds
-          livenessProbe:
-            httpGet: {path: /api/health, port: 3000}
-            initialDelaySeconds: 600
-            timeoutSeconds: 30
-            failureThreshold: 10
+          # Grafana's SQLite in memory: its first start runs hundreds of migrations, each an fsync, which take
+          # longer than the liveness probe allows on the HDD. Nothing in it needs to survive: dashboards come
+          # from ConfigMaps, the datasource from the chart.
+          extraVolumes:
+            - name: sqlite-mem
+              emptyDir: {medium: Memory, sizeLimit: 256Mi}
+          extraVolumeMounts:
+            - name: sqlite-mem
+              mountPath: /var/lib/grafana-mem
           sidecar:
             dashboards:
               searchNamespace: ALL
