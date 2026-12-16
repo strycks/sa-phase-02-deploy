@@ -223,5 +223,5 @@ status)
   # waiting for WAL only the old primary had (2026-12-16). kill-pg-primary moves the primary instead.
   $K get pods -o wide
   ;;
-*) sed -n '2,20p' "$0"; exit 1 ;;
+*) sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 1 ;;
 esac

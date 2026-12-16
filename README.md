@@ -19,7 +19,7 @@ timeouts. That is a demo-only setting: never copy it to a real cluster. PostgreS
 ## The demo
 
 [`docs/demo-runbook.md`](docs/demo-runbook.md): checklist, script, expected numbers and fallbacks. Every
-command is a `./demo.sh` subcommand; `./demo.sh` with no argument lists them.
+command is a `./demo.sh` subcommand; `./demo.sh help` lists them.
 
 ## Setup
 
