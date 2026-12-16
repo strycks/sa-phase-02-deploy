@@ -33,7 +33,7 @@ jobs:
               -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
               "$@"
           }
-          for dir in infra overlays/demo observability; do
+          for dir in infra overlays/demo observability lb; do
             echo "== $dir"
             kubectl kustomize "$dir" > "/tmp/${dir//\//-}.yaml"
             validate "/tmp/${dir//\//-}.yaml"

@@ -18,13 +18,15 @@
 #   ./demo.sh watch                 one status line a second: nodes, primaries, ready pods, a live request
 #   ./demo.sh status                nodes, PostgreSQL primary, pods
 #
-# k6 reaches the gateway on k3s-1 (BASE_URL): kill k3s-2 or k3s-3 during a sale, or set BASE_URL to another node.
+# k6 reaches the gateway on its virtual IP (VIP_FIP in homelab.env), which moves off a dead node. kubectl still
+# talks to k3s-1: after killing k3s-1, use kubectl --server https://<another node's IP>:6443.
 set -euo pipefail
 cd "$(dirname "$0")"
 source homelab.env
 export KUBECONFIG=${KUBECONFIG:-$HOME/.kube/k3s-demo.yaml}
 APP=${APP:-../sa-phase-02}
-BASE_URL=${BASE_URL:-http://$FIP_1}
+# the gateway's virtual IP (lb/kube-vip.yaml) when there is one: it survives the loss of any node
+BASE_URL=${BASE_URL:-http://${VIP_FIP:-$FIP_1}}
 NOVA_HOST=${NOVA_HOST:-hl-server}
 K="kubectl -n ticket"
 mkdir -p results

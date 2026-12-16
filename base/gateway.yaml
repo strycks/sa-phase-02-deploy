@@ -39,3 +39,18 @@ spec:
   externalTrafficPolicy: Local
   selector: {app: gateway}
   ports: [{name: http, port: 80, targetPort: http}]
+---
+# The same gateways on one address that survives a node: kube-vip announces 10.120.0.100 from one node and moves
+# it when that node dies (lb/kube-vip.yaml). The DNS name and k6 use this; Service "gateway" stays on every node's IP.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway-vip
+  annotations:
+    kube-vip.io/loadbalancerIPs: "10.120.0.100"
+spec:
+  type: LoadBalancer
+  loadBalancerClass: kube-vip.io/kube-vip-class
+  externalTrafficPolicy: Local
+  selector: {app: gateway}
+  ports: [{name: http, port: 80, targetPort: http}]
