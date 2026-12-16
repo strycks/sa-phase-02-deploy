@@ -5,7 +5,7 @@ namespace: ticket
 resources:
   - ../../base
 replicas:
-  - {name: sales, count: 2}
+  - {name: sales, count: 3}
   - {name: identity, count: 2}
   - {name: catalogue, count: 2}
   - {name: waiting-room, count: 2}
