@@ -1,14 +1,29 @@
-# Faster reaction to a dead node, for the node-kill demo. Copied to /etc/rancher/k3s/config.yaml.d/ on every
-# node by scripts/k3s-tune.sh. Defaults: status every 10 s, NotReady after 40 s, evictions after another 300 s.
+# Faster reaction to a dead node, for the node-kill demo, without over-reacting to the HDD's stalls. Copied to
+# /etc/rancher/k3s/config.yaml.d/ on every node by scripts/k3s-tune.sh.
 #
-# A node is NotReady 16 s after its last status (4 missed updates of 4 s); the HDD has frozen a VM for ~7 s
-# under heavy I/O, so this keeps two such stalls of margin. Pods without their own tolerations are then
-# evicted 10 s later, so a dead node's Deployment pods are replaced ~26 s after the power-off, not ~340 s.
+# A node is NotReady 16 s after its last status (4 missed updates of 4 s; default 40 s): from then its pods
+# leave the Services' endpoints and CloudNativePG fails the primary over. Pods are evicted only 60 s later
+# (default 300 s): rescheduling is not what keeps the system up, and a shorter wait (10 s) evicted every pod
+# of k3s-1 when k3s restarted during a disk stall (2026-12-16).
+#
+# Leader leases of 30 s, renewed within 25 s (defaults 15 s and 10 s): a controller that cannot renew its
+# lease exits, and in k3s that ends the whole process. The disk has stalled the API for over 10 s.
 kubelet-arg:
   - "node-status-update-frequency=4s"
 kube-controller-manager-arg:
   - "node-monitor-period=2s"
   - "node-monitor-grace-period=16s"
+  - "leader-elect-lease-duration=30s"
+  - "leader-elect-renew-deadline=25s"
+  - "leader-elect-retry-period=4s"
+kube-scheduler-arg:
+  - "leader-elect-lease-duration=30s"
+  - "leader-elect-renew-deadline=25s"
+  - "leader-elect-retry-period=4s"
+kube-cloud-controller-manager-arg:
+  - "leader-elect-lease-duration=30s"
+  - "leader-elect-renew-deadline=25s"
+  - "leader-elect-retry-period=4s"
 kube-apiserver-arg:
-  - "default-not-ready-toleration-seconds=10"
-  - "default-unreachable-toleration-seconds=10"
+  - "default-not-ready-toleration-seconds=60"
+  - "default-unreachable-toleration-seconds=60"

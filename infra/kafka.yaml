@@ -36,6 +36,10 @@ metadata:
   name: events
 spec:
   kafka:
+    # every KRaft vote is written durably first; with fdatasync p99 at 388 ms on this HDD, the defaults
+    # (1 s election timeout) livelocked the controllers in endless elections (epoch 1,098, 2026-12-16)
+    livenessProbe: {initialDelaySeconds: 60, timeoutSeconds: 10, periodSeconds: 10, failureThreshold: 6}
+    readinessProbe: {initialDelaySeconds: 30, timeoutSeconds: 10, periodSeconds: 10, failureThreshold: 6}
     listeners:
       - name: plain
         port: 9092
@@ -52,3 +56,6 @@ spec:
       default.replication.factor: 3
       min.insync.replicas: 2
       group.initial.rebalance.delay.ms: 0
+      controller.quorum.election.timeout.ms: 10000
+      controller.quorum.election.backoff.max.ms: 5000
+      controller.quorum.fetch.timeout.ms: 20000

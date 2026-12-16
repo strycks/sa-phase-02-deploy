@@ -19,7 +19,14 @@ for n in 1 2 3; do
   ssh "$SSH_USER@$fip" 'sudo systemctl restart k3s'
   # another node's API answers while this one restarts
   other=$([[ $n == 1 ]] && echo "$FIP_2" || echo "$FIP_1")
+  # wait for this node before touching the next: a flag k3s rejects stops here with the others untouched
+  deadline=$((SECONDS + 300))
+  sleep 20
   until kubectl --server "https://$other:6443" --request-timeout=5s get node "k3s-$n" --no-headers 2>/dev/null | grep -q " Ready "; do
+    if (( SECONDS > deadline )); then
+      echo "k3s-$n not Ready after 5 min: stopping. Look at: ssh $SSH_USER@$fip sudo journalctl -u k3s -e" >&2
+      exit 1
+    fi
     sleep 3
   done
   echo "k3s-$n: Ready"
