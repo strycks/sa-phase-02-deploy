@@ -6,13 +6,14 @@
 #   ./demo.sh sale [RUN] [RATE]     log in 1,000 buyers, then the hot sale at RATE arrivals/s (default 50),
 #                                   in the background; follow it with: tail -f results/sale-RUN.log
 #   ./demo.sh kill-pg-primary       SIGKILL the PostgreSQL primary pod; CloudNativePG promotes a standby
+#   ./demo.sh promote N             planned switchover: make ticket-db-N the PostgreSQL primary
 #   ./demo.sh kill-sales            SIGKILL one sales pod; the gateway routes to the other
 #   ./demo.sh kill-node N           hard power-off of VM k3s-N (virsh destroy on the Nova host)
 #   ./demo.sh start-node N          power it back on; then ./demo.sh rejoin-node N (see there)
 #   ./demo.sh rejoin-node N         wipe k3s-N's etcd member and join it fresh (needed after a hard kill:
 #                                   etcd runs with unsafe-no-fsync, so the killed member may have lost its tail)
 #   ./demo.sh check [RUN]           data-integrity invariants over the Event (0 violations = pass)
-#   ./demo.sh rollout-test [RATE]   measure a rolling deploy of sales under a steady book load (default 20/s)
+#   ./demo.sh rollout-test [RATE]   measure a rolling deploy of sales under a steady book load (default 10/s)
 #   ./demo.sh scale-sales N         commit and push sales' replica count; Argo CD rolls it out (GitOps)
 #   ./demo.sh watch                 one status line a second: nodes, primaries, ready pods, a live request
 #   ./demo.sh status                nodes, PostgreSQL primary, pods
@@ -87,6 +88,17 @@ kill-pg-primary)
   until [[ "$(primary)" != "$p" ]]; do sleep 1; done
   echo "$(stamp) new primary: $(primary)"
   ;;
+promote)
+  # planned switchover, as kubectl cnpg promote does it: put the primary where the demo will kill it
+  n=${1:?instance number 1-3}
+  [[ "$(primary)" == "ticket-db-$n" ]] && { echo "ticket-db-$n is already the primary"; exit 0; }
+  echo "$(stamp) switching the primary from $(primary) to ticket-db-$n"
+  $K patch cluster ticket-db --subresource status --type merge -p "{\"status\":{\"targetPrimary\":\"ticket-db-$n\"}}" >/dev/null
+  until [[ "$(primary)" == "ticket-db-$n" ]] && $K get cluster ticket-db -o jsonpath='{.status.phase}' | grep -q healthy; do
+    sleep 1
+  done
+  echo "$(stamp) ticket-db-$n is the primary"
+  ;;
 kill-sales)
   p=$($K get pods -l app=sales -o jsonpath='{.items[0].metadata.name}')
   echo "$(stamp) killing $p"
@@ -121,7 +133,9 @@ rollout-test)
   # Zero-downtime deploy, measured the way sa-phase-02 measures its faults (loadtest/faults.sh): a steady book
   # load (k6/fault.js) on a fresh Event, a rolling deploy of sales pushed through git in the middle, then
   # fault_report.py over the deploy window: requests, failed share (no response or 5xx), recovery.
-  RATE=${1:-20}; WARMUP=30; COOLDOWN=30; MAX_ROLLOUT=${MAX_ROLLOUT:-600}
+  # sized so the Event stays near the hot sale's 5,000 Seats: creating ~16,000 at once outlasts sales' 3 s
+  # database socket timeout on the HDD (HTTP 500)
+  RATE=${1:-10}; WARMUP=30; COOLDOWN=30; MAX_ROLLOUT=${MAX_ROLLOUT:-420}
   out=results/rollout-$(date +%Y%m%d-%H%M%S); mkdir -p "$out"
   hash='$2a$10$HxPCwAysCl/cAKxpANoI2uw2Re2f4s8cSN4ZDMkOkP.EVhE1FO6yi'   # loadtest-password
   psql_primary <<SQL
