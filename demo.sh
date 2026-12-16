@@ -73,13 +73,20 @@ sale)
   RUN=${1:-1}; RATE=${2:-50}
   tokens=results/tokens-$RUN.json
   mkdir -p "results/sale-$RUN"
+  # sa-phase-02's harness names four hot-sale Events and stops at RUN 4; a demo needs more fresh ones. Run it
+  # from a copy with only that cap raised, so the app repository and the scenario stay as they are.
+  k6dir=results/.k6
+  rm -rf "$k6dir" && cp -r "$APP/loadtest/k6" "$k6dir"
+  sed -i 's/^export const HOT_SALE_EVENTS = 4;$/export const HOT_SALE_EVENTS = 99;/' "$k6dir/lib/seed.js"
+  grep -q '^export const HOT_SALE_EVENTS = 99;$' "$k6dir/lib/seed.js" \
+    || { echo "sale: lib/seed.js no longer has HOT_SALE_EVENTS = 4; update demo.sh" >&2; exit 1; }
   # access tokens live 5 minutes (ADR 0006): take them right before the sale, and keep the sale under that
   k6 run -q -e API=v2 -e BASE_URL="$BASE_URL" -e COUNT=1000 -e FIRST=4001 -e TOKENS_FILE="$PWD/$tokens" \
-    "$APP/loadtest/k6/tokens.js"
+    "$k6dir/tokens.js"
   echo "$(stamp) hot sale $RUN at $RATE arrivals/s for up to 3 minutes; log: results/sale-$RUN.log"
   nohup k6 run -e API=v2 -e BASE_URL="$BASE_URL" -e RATE="$RATE" -e RUN="$RUN" -e WAITING_ROOM=1 \
     -e DURATION=3m -e TOKENS_FILE="$PWD/$tokens" -e RESULTS_DIR="$PWD/results/sale-$RUN" \
-    "$APP/loadtest/k6/hot-sale.js" >"results/sale-$RUN.log" 2>&1 &
+    "$k6dir/hot-sale.js" >"results/sale-$RUN.log" 2>&1 &
   ;;
 kill-pg-primary)
   p=$(primary)

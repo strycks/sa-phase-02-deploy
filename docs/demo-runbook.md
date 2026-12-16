@@ -1,26 +1,28 @@
 # Demo runbook
 
-A live hot sale on the 3-node k3s cluster: kill a whole server mid-sale, show the system carry on, push a
-change through git, then prove no Seat was sold twice. About 10 minutes. Every expected number below comes
-from a rehearsal on this cluster (dates in the table); none of them is a phase 2 measurement, which all come
-from the Compose topology in sa-phase-02.
+A live hot sale on the 3-node k3s cluster: push a change through git, kill the database primary, then kill the
+whole server it moved to, and prove no Seat was sold twice. About 10 minutes. Every expected number below
+comes from a rehearsal on this cluster (dates in the table); none of them is a phase 2 measurement, which all
+come from the Compose topology in sa-phase-02.
 
 ## Before the presentation (T-60 min)
 
 1. VMs up (from `hl-server`, admin credentials sourced): `export OS_PROJECT_NAME=sa-phase-2; openstack server
    start k3s-1 k3s-2 k3s-3`. Give them 15 minutes on the HDD.
 2. Health, from `~/Documents/sa-phase-02-deploy`, with `export KUBECONFIG=~/.kube/k3s-demo.yaml`:
-   - `./demo.sh status`: 3 nodes Ready, every pod `1/1`.
+   - `./demo.sh status`: 3 nodes Ready, every pod `1/1`, and which node holds the PostgreSQL primary.
    - `kubectl -n argocd get applications`: all 7 `Synced` and `Healthy`.
+   - `kubectl -n ticket get cluster ticket-db`: 3 ready instances. If one stays not ready, see below.
 3. Port-forwards, each in its own terminal (keep them open):
    - `kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80`: http://localhost:3000 opens on the
      Failover dashboard. Add `?kiosk` to the URL for full screen.
    - `kubectl -n argocd port-forward svc/argocd-server 8443:80`: http://localhost:8443, user `admin`,
      password: `kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d`.
-4. Put the PostgreSQL primary on the node you will kill (never k3s-1: k6 and kubectl talk to it):
-   `./demo.sh promote 2`.
-5. A fresh Event: `./demo.sh seed 10` (any RUN number not used yet). Waits until catalogue lists it.
-6. **Record a backup video** of one full run (steps 2-6 below) in case the live one goes wrong.
+4. **Record a backup video** of one full run (the script below) with RUN 6, in case the live run goes wrong.
+   Then bring the killed node back (After the demo) before the presentation.
+5. A fresh Event for the live demo: `./demo.sh seed 7`. Every RUN can be used once (its 5,000 Seats get sold);
+   1, 2, 3 and 5 are spent. `demo.sh sale` runs sa-phase-02's k6 harness from a copy that lifts its cap of
+   four hot-sale Events; the scenario is unchanged.
 
 ## Screen layout
 
@@ -33,57 +35,74 @@ from the Compose topology in sa-phase-02.
 
 ## The script
 
+k6 and kubectl talk to k3s-1: never kill k3s-1. Do the GitOps step before the node kill: Argo CD runs one
+application controller, and if it is on the killed node, syncing waits until the node is back.
+
 | # | Do | Say | Expect |
 | --- | --- | --- | --- |
 | 1 | Show Argo CD's app tree | "Everything in this cluster comes from git. Three servers; every tier has a copy on another server: PostgreSQL 3 instances, Kafka 3 brokers, Redis under Sentinel, two of each service." | 7 apps Synced/Healthy |
-| 2 | `./demo.sh sale 10 50` | "A hot sale: 5,000 Seats, 50 buyers arriving per second, through the Waiting Room." | ~1 min of logins, then Requests and Orders rise on Grafana |
-| 3 | At about 1:00 of the sale: `./demo.sh kill-node 2` | "I pull the power on the server holding the database primary. Not a container: the whole VM." | watch: `k3s-2:DOWN` after ~16 s; sales/identity go 0/2 while there is no primary; a new primary, then back to 2/2 |
-| 4 | Point at the watch and Grafana | "Kubernetes noticed in 16 seconds. CloudNativePG promoted a standby that already had every committed write, because one standby is synchronous." | 5xx spike, then back to 0 |
-| 5 | `./demo.sh scale-sales 3` | "A change, the GitOps way: I don't touch the cluster, I push to git. Argo CD applies it." | Argo CD shows a 3rd sales pod within ~10 s; it is ready a few minutes later (JVM on this disk) |
-| 6 | When the sale has ended and ~2 more minutes passed: `./demo.sh check 10` | "The question that matters: did we sell any Seat twice, lose a payment, or leave a charge un-voided?" | the 11 invariants, all `0` |
-| 7 | Close | The honest limits (below) | |
+| 2 | `./demo.sh sale 7 50` | "A hot sale: 5,000 Seats, 50 buyers arriving per second, through the Waiting Room." | ~20 s of logins, then Requests and Orders rise on Grafana |
+| 3 | `./demo.sh scale-sales 3` | "A change, the GitOps way: I don't touch the cluster, I push to git. Argo CD applies it." | "Argo CD synced it" ~10 s after the push; a 3rd sales pod in the Argo CD tree. Do not wait for it to be ready (minutes on this disk): go on |
+| 4 | `./demo.sh kill-pg-primary` | "Now I kill the database primary." | prints the new primary after ~45 s; it is on another server |
+| 5 | `./demo.sh status \| sed -n 5p`, then `./demo.sh kill-node N` with N the new primary's node | "And now I pull the power on that whole server. Not a container: the VM." | watch: `k3s-N:DOWN` after ~16 s; sales 0/2 while there is no primary; new primary at ~70 s; sales back at ~85 s |
+| 6 | Point at the watch and Grafana | "Kubernetes noticed in 16 seconds. CloudNativePG promoted a standby that already had every committed write, because one standby is synchronous." | 5xx spike, then back to 0 |
+| 7 | About 2 minutes after the sale ended: `./demo.sh check 7` | "The question that matters: did we sell any Seat twice, lose a payment, or leave a charge un-voided?" | the 11 invariants, all `0` |
+| 8 | Close | The honest limits (below) | |
 
-After the demo: `./demo.sh scale-sales 2`, `./demo.sh start-node 2`, then `./demo.sh rejoin-node 2` once
-it answers SSH (about 1.5 min). The node is back in ~3 minutes; PostgreSQL, Kafka and Redis on it catch up
-by themselves.
+## After the demo
+
+```sh
+./demo.sh scale-sales 2
+./demo.sh start-node N         # N: the node you killed
+./demo.sh rejoin-node N        # once it answers SSH (~1.5 min); back Ready ~3 min after start-node
+kubectl -n ticket get cluster ticket-db
+```
+
+If the cluster shows 2 ready instances for more than ~5 minutes after the rejoin, the killed primary holds a
+few bytes of WAL no standby received and waits for them forever ("not yet accepting connections"): rebuild it
+from the primary with `./demo.sh reclone-pg N` (~2.5 min). It happened after one of three node kills.
 
 ## Expected numbers (rehearsals)
 
 | Rehearsal | Result |
 | --- | --- |
-| PostgreSQL primary pod killed mid-sale (2026-12-15, Kafka and Redis single) | new primary after 38 s; 0.98% of 119,182 requests failed; 0 invariant violations; 142 Orders Paid in the database, 140 seen as paid by k6 (2 replies lost during the failover, no Order) |
-| Whole node `k3s-2` hard-killed mid-sale, holding the PostgreSQL primary and a Kafka broker (2026-12-16) | NotReady after 16 s; failover started at 47 s (the operator restarted once while etcd elected a new leader); 0.39% of 130,534 requests failed; 0 invariant violations |
-| Rejoin of the killed node | old etcd member removed, new one added and promoted to voter within 40 s of k3s starting |
-| GitOps change (`scale-sales 3`) | Argo CD applied it 10 s after the push; the new pod was ready ~4 min later |
+| Full demo, RUN 3 (2026-12-16): GitOps change, primary pod killed, then its new node hard-killed, in one 3-minute sale | Argo CD applied the push in 10 s; pod kill: new primary in 47 s; node kill: NotReady at 16 s, failover decided at 36 s, promoted at 72 s, sales serving at 83 s; 2.04% of 113,243 requests failed, 48 buyers paid; **0 invariant violations** |
+| Node `k3s-2` hard-killed mid-sale, holding the primary (2026-12-16, before the second operator) | 0.39% of 130,534 requests failed; 0 invariant violations |
+| PostgreSQL primary pod killed mid-sale (2026-12-15, Kafka and Redis single) | new primary after 38 s; 0.98% of 119,182 requests failed; 0 violations; 142 Orders Paid in the database, 140 seen as paid by k6 (2 replies lost in the failover, no Order lost) |
+| Rolling deploy of sales under a 10/s book load (2026-12-16, `./demo.sh rollout-test`) | 216 s; 6.5% failed in the window, nearly all database commits past sales' 3 s socket timeout while the new JVMs loaded the disk; 10 of 149 were 502s. Not zero-downtime on this disk: do not claim it |
+| Rejoin of a killed node | etcd member replaced and promoted to voter within 40 s of k3s starting |
 
 ## If something goes wrong
 
 | Symptom | Do |
 | --- | --- |
 | `watch` prints "Kubernetes API unreachable" for a few seconds after the kill | Expected: etcd is electing a leader. Keep talking; it comes back. |
-| sales stays 0/2 for more than ~90 s after the kill | `kubectl -n ticket get cluster ticket-db`; if the primary did not move, `./demo.sh promote 1` (k3s-1's instance). |
-| k6 output stops or errors | It runs in the background; switch to the backup video for the rest, then run `./demo.sh check` live anyway. |
-| A pod stuck `Terminating` on the dead node | Normal until the node is back; the cluster has replaced it elsewhere. |
+| sales stays 0/2 for more than ~2 min after the node kill | `kubectl -n ticket get cluster ticket-db` and `kubectl -n cnpg-system get pods -o wide`: one operator must run on a surviving node. |
+| `scale-sales` hangs at "waiting for Argo CD" | Argo CD's controller is on a dead node: Ctrl-C, carry on, it applies once the node is back. |
+| k6 output stops or errors | It runs in the background; switch to the backup video for the rest, then run `./demo.sh check 7` live anyway. |
+| A pod stuck `Terminating` on the dead node | Normal until the node is back; the system already serves from the others. |
 | Grafana blank | The port-forward died: restart it (step 3). |
 
 ## The honest limits (say them before someone asks)
 
 - **One physical server.** The 3 VMs share one DL380 and one RAID1 of HDDs: this survives the loss of a
   server, not of the machine.
-- **The disk.** fdatasync p99 is 388 ms (fio, 2026-12-15), so failover, pod starts and throughput are slow:
-  only ~110-140 buyers pay in 3 minutes. The point of the demo is the 0 violations, not the speed.
-- **etcd runs with `unsafe-no-fsync`** because of that disk: a demo-only setting, which is why a hard-killed
-  node rejoins with a fresh etcd member.
-- **The gateway address.** k6 talks to k3s-1's IP; a virtual IP in front of the three gateways is the next
-  step.
+- **The disk.** fdatasync p99 is 388 ms (fio, 2026-12-15), so failover takes ~70 s, pods start slowly and
+  only ~50-140 buyers pay in 3 minutes. The point of the demo is the 0 violations, not the speed.
+- **Settings sized for that disk**, all in this repository with the incident that set them: etcd with
+  `unsafe-no-fsync` (demo-only; a hard-killed node rejoins with a fresh etcd member), longer KRaft and leader
+  election timeouts, the journal, Prometheus and Grafana in memory.
+- **No WAL archive**, so no planned switchover: one stalled waiting for WAL only the old primary had.
+- **The gateway address.** k6 talks to k3s-1's IP; a virtual IP in front of the three gateways is next.
 
 ## Likely questions
 
-- *Why does sales go 0/2 when only one server died?* Its readiness includes the database (ADR 0001, fail
-  fast): with no primary for a few seconds, both instances report not ready and the gateway answers 503
-  instead of hanging. It is the designed behaviour.
+- *Why does sales go 0/2 when only one server died?* Its readiness includes the database (fail fast): with
+  no primary, both instances report not ready and the gateway answers 503 at once instead of hanging.
 - *Could a write acknowledged before the kill be lost?* Not while a standby is up: one standby is
-  synchronous (`ANY 1`), so a commit returns only once a second server has it. With no standby left, the
-  primary keeps writing (not strict), as in ADR 0007.
+  synchronous (`ANY 1`), so a commit returns only once a second server has it, and CloudNativePG promotes
+  the most advanced standby. With no standby left, the primary keeps writing (not strict), as in ADR 0007.
+- *Why 70 seconds?* 16 s to call the node dead, ~20 s for CloudNativePG to decide, ~25 s for the standby
+  to stop replicating and start promoting, 11 s to promote on this disk.
 - *Why Kubernetes for a course project?* The phase 2 measurements stay on Compose; this cluster shows
-  operability: self-healing, failover across servers, and every change through git.
+  operability: self-healing, failover across servers, every change through git.
