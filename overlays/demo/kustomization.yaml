@@ -32,4 +32,4 @@ patches:
         template:
           metadata:
             annotations:
-              demo/rollout: "0"
+              demo/rollout: "1"
