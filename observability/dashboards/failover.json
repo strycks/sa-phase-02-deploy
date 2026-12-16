@@ -341,7 +341,10 @@
    "fieldConfig": {
     "defaults": {
      "unit": "percentunit",
-     "min": 0
+     "min": 0,
+     "custom": {
+      "axisSoftMax": 0.05
+     }
     }
    }
   },
@@ -391,8 +394,8 @@
       "uid": "prometheus"
      },
      "refId": "A",
-     "expr": "rate(node_pressure_io_stalled_seconds_total[$__rate_interval])",
-     "legendFormat": "{{instance}}",
+     "expr": "rate(node_pressure_io_stalled_seconds_total[$__rate_interval]) * on (instance) group_left (nodename) node_uname_info",
+     "legendFormat": "{{nodename}}",
      "instant": false
     }
    ],

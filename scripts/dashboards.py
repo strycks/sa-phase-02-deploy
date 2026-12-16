@@ -87,12 +87,14 @@ def failover():
         panel("Server errors (5xx share)", "timeseries", 12, 8, 12, 8,
               [('sum(rate(http_server_requests_seconds_count{namespace="ticket", status=~"5.."}[$__rate_interval]))'
                 ' / sum(rate(http_server_requests_seconds_count{namespace="ticket"}[$__rate_interval]))', "5xx")],
-              fieldConfig={"defaults": {"unit": "percentunit", "min": 0}}),
+              # the axis grows past 5% only when the errors do; idle, 0/0 would scale it to 10,000%
+              fieldConfig={"defaults": {"unit": "percentunit", "min": 0, "custom": {"axisSoftMax": 0.05}}}),
         panel("Orders placed and paid", "timeseries", 0, 16, 12, 8,
               [('sum by (uri, status) (rate(http_server_requests_seconds_count{job="sales", method="POST",'
                 ' uri=~"/api/v1/orders|/api/v1/orders/{orderId}/pay"}[$__rate_interval]))', "{{uri}} {{status}}")]),
         panel("Disk: time every task waited on I/O (node pressure)", "timeseries", 12, 16, 12, 8,
-              [('rate(node_pressure_io_stalled_seconds_total[$__rate_interval])', "{{instance}}")],
+              [('rate(node_pressure_io_stalled_seconds_total[$__rate_interval])'
+                ' * on (instance) group_left (nodename) node_uname_info', "{{nodename}}")],
               fieldConfig={"defaults": {"unit": "percentunit", "min": 0, "max": 1}}),
     ]
     return {"uid": "failover", "title": "Failover", "timezone": "browser", "refresh": "5s", "schemaVersion": 39,
