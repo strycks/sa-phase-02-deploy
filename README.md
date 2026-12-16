@@ -25,6 +25,9 @@ export KUBECONFIG=~/.kube/k3s-demo.yaml
 scripts/bootstrap.sh        # Argo CD, repository access, Secrets, then the root Application
 ```
 
+Grafana: `kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80`, then http://localhost:3000 (no
+login to view; the admin password is in Secret `monitoring/grafana-admin`).
+
 ## Layout
 
 | Path | What | Synced by |
@@ -34,7 +37,10 @@ scripts/bootstrap.sh        # Argo CD, repository access, Secrets, then the root
 | `infra/` | CloudNativePG cluster, Strimzi Kafka, Redis, Jaeger | Argo CD (`infra`) |
 | `base/` | Gateway and the five services | via `overlays/demo` |
 | `overlays/demo/` | Replica counts and env of the demo | Argo CD (`ticket`) |
+| `observability/` | Grafana dashboards: Failover (home), Hot sale, CloudNativePG | Argo CD (`observability`) |
+| `k3s/` | k3s settings for every node (faster dead-node detection) | `scripts/k3s-tune.sh` |
 | `scripts/` | Wizard, image build, bootstrap, Secrets, generators | by hand |
 
-`base/gateway/` and the four Spring manifests in `base/` are generated (`sync-gateway.sh`, `render-base.sh`):
+`base/gateway/`, the four Spring manifests in `base/` and `observability/dashboards/` are generated
+(`sync-gateway.sh`, `render-base.sh`, `dashboards.py`):
 edit the scripts, not the files. Secrets never enter git: `scripts/secrets.sh` creates them in the cluster.

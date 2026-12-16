@@ -16,7 +16,8 @@ spec:
     namespace: monitoring
   syncPolicy:
     automated: {prune: true, selfHeal: true}
-    syncOptions: [CreateNamespace=true, SkipDryRunOnMissingResource=true]
+    # the CloudNativePG dashboard is too large for client-side apply's last-applied annotation
+    syncOptions: [CreateNamespace=true, SkipDryRunOnMissingResource=true, ServerSideApply=true]
     retry:
       limit: 20
       backoff: {duration: 10s, factor: 2, maxDuration: 3m}
