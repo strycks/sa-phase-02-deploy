@@ -12,6 +12,7 @@
 #   ./demo.sh rejoin-node N         wipe k3s-N's etcd member and join it fresh (needed after a hard kill:
 #                                   etcd runs with unsafe-no-fsync, so the killed member may have lost its tail)
 #   ./demo.sh check [RUN]           data-integrity invariants over the Event (0 violations = pass)
+#   ./demo.sh rollout-test [RATE]   measure a rolling deploy of sales under a steady book load (default 20/s)
 #   ./demo.sh scale-sales N         commit and push sales' replica count; Argo CD rolls it out (GitOps)
 #   ./demo.sh watch                 one status line a second: nodes, primaries, ready pods, a live request
 #   ./demo.sh status                nodes, PostgreSQL primary, pods
@@ -115,6 +116,54 @@ rejoin-node)
 check)
   RUN=${1:-1}
   psql_primary -v events="Loadtest Hot Sale $RUN" <"$APP/loadtest/sql/invariants-v2.sql"
+  ;;
+rollout-test)
+  # Zero-downtime deploy, measured the way sa-phase-02 measures its faults (loadtest/faults.sh): a steady book
+  # load (k6/fault.js) on a fresh Event, a rolling deploy of sales pushed through git in the middle, then
+  # fault_report.py over the deploy window: requests, failed share (no response or 5xx), recovery.
+  RATE=${1:-20}; WARMUP=30; COOLDOWN=30; MAX_ROLLOUT=${MAX_ROLLOUT:-600}
+  out=results/rollout-$(date +%Y%m%d-%H%M%S); mkdir -p "$out"
+  hash='$2a$10$HxPCwAysCl/cAKxpANoI2uw2Re2f4s8cSN4ZDMkOkP.EVhE1FO6yi'   # loadtest-password
+  psql_primary <<SQL
+INSERT INTO identity.customers (email, password_hash, full_name)
+SELECT 'loadtest-' || g || '@loadtest.local', '$hash', 'Loadtest Customer ' || g
+FROM generate_series(20001, 20300) AS g ON CONFLICT (email) DO NOTHING;
+INSERT INTO identity.customers (email, password_hash, full_name, role)
+VALUES ('loadtest-fault-admin@loadtest.local', '$hash', 'Loadtest Fault Admin', 'ADMIN') ON CONFLICT (email) DO NOTHING;
+SQL
+  admin=$(curl -fsS -X POST "$BASE_URL/api/v1/auth/login" -H 'Content-Type: application/json' \
+    -d '{"email":"loadtest-fault-admin@loadtest.local","password":"loadtest-password"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["accessToken"])')
+  seats=$((RATE * (WARMUP + MAX_ROLLOUT + COOLDOWN) * 12 / 10 + 100))
+  name="Loadtest Rollout $(date -u +%Y%m%dT%H%M%SZ)"
+  event=$(curl -fsS -X POST "$BASE_URL/api/v1/admin/events" -H "Authorization: Bearer $admin" -H 'Content-Type: application/json' \
+    -d "{\"name\":\"$name\",\"venue\":\"Rollout Hall\",\"totalSeats\":$seats,\"maxSeatsPerUser\":$seats,\"holdDurationMinutes\":1,
+         \"startsAt\":\"$(date -u -d '+1 day' +%FT%TZ)\",\"endsAt\":\"$(date -u -d '+2 days' +%FT%TZ)\"}" \
+    | python3 -c 'import sys,json;print(json.load(sys.stdin)["id"])')
+  curl -fsS -X PATCH "$BASE_URL/api/v1/admin/events/$event" -H "Authorization: Bearer $admin" \
+    -H 'Content-Type: application/json' -d '{"status":"ON_SALE"}' >/dev/null
+  IFS='|' read -r first last count < <(psql_primary -tA -c "SELECT min(id), max(id), count(*) FROM sales.seats WHERE event_id = $event")
+  echo "$(stamp) Event $event ($count Seats); book load at $RATE/s; results in $out"
+  K6_CSV_TIME_FORMAT=unix_milli k6 run --quiet -e API=v2 -e BASE_URL="$BASE_URL" -e EVENT_ID="$event" \
+    -e FIRST_SEAT="$first" -e SEATS="$count" -e FIRST_CUSTOMER=20001 -e CUSTOMERS=300 -e RATE="$RATE" \
+    -e DURATION="$((WARMUP + MAX_ROLLOUT + COOLDOWN))s" --out "csv=$out/requests.csv" \
+    "$APP/loadtest/k6/fault.js" >"$out/k6.log" 2>&1 &
+  k6=$!
+  trap 'kill $k6 2>/dev/null || true' EXIT
+  until grep -q 'phase=load' "$out/requests.csv" 2>/dev/null; do sleep 0.5; done
+  sleep "$WARMUP"
+  start=$(date +%s.%N)
+  n=$(( $(sed -n 's/.*demo\/rollout: "\([0-9]*\)".*/\1/p' overlays/demo/kustomization.yaml) + 1 ))
+  sed -i "s/demo\/rollout: \"[0-9]*\"/demo\/rollout: \"$n\"/" overlays/demo/kustomization.yaml
+  git commit -qm "demo: roll sales out (rollout test $n)" overlays/demo/kustomization.yaml && git push -q
+  kubectl -n argocd annotate application ticket argocd.argoproj.io/refresh=normal --overwrite >/dev/null
+  echo "$(stamp) pushed rollout $n; waiting for Argo CD and the rollout"
+  until [[ "$($K get deploy sales -o jsonpath='{.spec.template.metadata.annotations.demo/rollout}')" == "$n" ]]; do sleep 1; done
+  $K rollout status deploy/sales --timeout="${MAX_ROLLOUT}s" >/dev/null
+  end=$(date +%s.%N)
+  echo "$(stamp) rollout done in $(awk "BEGIN{printf \"%.0f\", $end - $start}") s; $COOLDOWN s of cooldown"
+  sleep "$COOLDOWN"; kill $k6 2>/dev/null || true; wait $k6 2>/dev/null || true
+  python3 "$APP/loadtest/fault_report.py" --csv "$out/requests.csv" --fault rolling-deploy \
+    --start "$start" --end "$end" --out "$out/report.json"
   ;;
 scale-sales)
   # the GitOps moment: the change goes to git, and Argo CD, not kubectl, puts it in the cluster

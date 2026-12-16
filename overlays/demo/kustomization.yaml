@@ -23,3 +23,13 @@ patches:
               - name: waiting-room
                 env:
                   - {name: WAITING_ROOM_PLACES_PER_ADDRESS, value: "0"}
+  # bumped by ./demo.sh rollout-test: a change to the pod template, so Argo CD rolls sales out
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: sales}
+      spec:
+        template:
+          metadata:
+            annotations:
+              demo/rollout: "0"
