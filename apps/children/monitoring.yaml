@@ -22,6 +22,10 @@ spec:
         kubeControllerManager: {enabled: false}
         kubeScheduler: {enabled: false}
         kubeProxy: {enabled: false}
+        # the operator's validating webhook is set up by Helm hook Jobs that Argo CD re-runs on every sync
+        prometheusOperator:
+          admissionWebhooks: {enabled: false}
+          tls: {enabled: false}
         prometheus:
           prometheusSpec:
             scrapeInterval: 5s
