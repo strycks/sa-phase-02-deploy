@@ -44,6 +44,7 @@ spec:
             - name: SPRING_DATASOURCE_PASSWORD
               valueFrom: {secretKeyRef: {name: db-catalogue, key: password}}
             - {name: SPRING_KAFKA_BOOTSTRAP_SERVERS, value: "events-kafka-bootstrap:9092"}
+            - {name: CATALOGUE_KAFKA_REPLICATION_FACTOR, value: "3"}
           startupProbe:
             httpGet: {path: /actuator/health/liveness, port: management}
             periodSeconds: 2

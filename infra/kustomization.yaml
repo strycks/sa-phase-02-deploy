@@ -3,5 +3,6 @@ kind: Kustomization
 namespace: ticket
 resources:
   - postgres.yaml
+  - kafka.yaml
   - redis.yaml
   - jaeger.yaml
