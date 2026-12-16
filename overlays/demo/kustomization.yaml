@@ -9,6 +9,7 @@ replicas:
   - {name: identity, count: 2}
   - {name: catalogue, count: 2}
   - {name: waiting-room, count: 2}
+  - {name: payment-stub, count: 2}
 patches:
   # every k6 buyer comes from one address, as in sa-phase-02's measured runs (loadtest/README.md)
   - patch: |-

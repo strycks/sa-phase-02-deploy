@@ -1,0 +1,14 @@
+# Faster reaction to a dead node, for the node-kill demo. Copied to /etc/rancher/k3s/config.yaml.d/ on every
+# node by scripts/k3s-tune.sh. Defaults: status every 10 s, NotReady after 40 s, evictions after another 300 s.
+#
+# A node is NotReady 16 s after its last status (4 missed updates of 4 s); the HDD has frozen a VM for ~7 s
+# under heavy I/O, so this keeps two such stalls of margin. Pods without their own tolerations are then
+# evicted 10 s later, so a dead node's Deployment pods are replaced ~26 s after the power-off, not ~340 s.
+kubelet-arg:
+  - "node-status-update-frequency=4s"
+kube-controller-manager-arg:
+  - "node-monitor-period=2s"
+  - "node-monitor-grace-period=16s"
+kube-apiserver-arg:
+  - "default-not-ready-toleration-seconds=10"
+  - "default-unreachable-toleration-seconds=10"

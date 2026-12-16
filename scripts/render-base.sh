@@ -34,6 +34,10 @@ spec:
       # no Docker-link env: Service "redis" would inject REDIS_PORT=tcp://..., which Spring reads as the port
       enableServiceLinks: false
       securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
+      # leave a dead node 10 s after it is marked NotReady (16 s, k3s/10-failover.yaml), not after the default 300 s
+      tolerations:
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 10}
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 10}
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
