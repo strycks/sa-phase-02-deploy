@@ -12,6 +12,7 @@
 #   ./demo.sh rejoin-node N         wipe k3s-N's etcd member and join it fresh (needed after a hard kill:
 #                                   etcd runs with unsafe-no-fsync, so the killed member may have lost its tail)
 #   ./demo.sh check [RUN]           data-integrity invariants over the Event (0 violations = pass)
+#   ./demo.sh scale-sales N         commit and push sales' replica count; Argo CD rolls it out (GitOps)
 #   ./demo.sh watch                 one status line a second: nodes, primaries, ready pods, a live request
 #   ./demo.sh status                nodes, PostgreSQL primary, pods
 #
@@ -114,6 +115,18 @@ rejoin-node)
 check)
   RUN=${1:-1}
   psql_primary -v events="Loadtest Hot Sale $RUN" <"$APP/loadtest/sql/invariants-v2.sql"
+  ;;
+scale-sales)
+  # the GitOps moment: the change goes to git, and Argo CD, not kubectl, puts it in the cluster
+  n=${1:?replica count}
+  sed -i "s/  - {name: sales, count: [0-9]*}/  - {name: sales, count: $n}/" overlays/demo/kustomization.yaml
+  git commit -qm "demo: run $n sales instances" overlays/demo/kustomization.yaml
+  git push -q
+  echo "$(stamp) pushed $(git rev-parse --short HEAD): sales to $n; asking Argo CD to look now instead of in 3 min"
+  kubectl -n argocd annotate application ticket argocd.argoproj.io/refresh=normal --overwrite >/dev/null
+  until [[ "$($K get deploy sales -o jsonpath='{.spec.replicas}')" == "$n" ]]; do sleep 1; done
+  echo "$(stamp) Argo CD synced it; waiting for the pods"
+  $K rollout status deploy/sales --timeout=600s
   ;;
 watch)
   # one line a second, for the projector and as the fault's timeline (tee it to a file to keep it);
