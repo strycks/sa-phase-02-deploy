@@ -6,7 +6,6 @@
 #   ./demo.sh sale [RUN] [RATE]     log in 1,000 buyers, then the hot sale at RATE arrivals/s (default 50),
 #                                   in the background; follow it with: tail -f results/sale-RUN.log
 #   ./demo.sh kill-pg-primary       SIGKILL the PostgreSQL primary pod; CloudNativePG promotes a standby
-#   ./demo.sh promote N             planned switchover: make ticket-db-N the PostgreSQL primary
 #   ./demo.sh kill-sales            SIGKILL one sales pod; the gateway routes to the other
 #   ./demo.sh kill-node N           hard power-off of VM k3s-N (virsh destroy on the Nova host)
 #   ./demo.sh start-node N          power it back on; then ./demo.sh rejoin-node N (see there)
@@ -87,17 +86,6 @@ kill-pg-primary)
   $K delete pod "$p" --grace-period=0 --force 2>/dev/null
   until [[ "$(primary)" != "$p" ]]; do sleep 1; done
   echo "$(stamp) new primary: $(primary)"
-  ;;
-promote)
-  # planned switchover, as kubectl cnpg promote does it: put the primary where the demo will kill it
-  n=${1:?instance number 1-3}
-  [[ "$(primary)" == "ticket-db-$n" ]] && { echo "ticket-db-$n is already the primary"; exit 0; }
-  echo "$(stamp) switching the primary from $(primary) to ticket-db-$n"
-  $K patch cluster ticket-db --subresource status --type merge -p "{\"status\":{\"targetPrimary\":\"ticket-db-$n\"}}" >/dev/null
-  until [[ "$(primary)" == "ticket-db-$n" ]] && $K get cluster ticket-db -o jsonpath='{.status.phase}' | grep -q healthy; do
-    sleep 1
-  done
-  echo "$(stamp) ticket-db-$n is the primary"
   ;;
 kill-sales)
   p=$($K get pods -l app=sales -o jsonpath='{.items[0].metadata.name}')
@@ -209,7 +197,10 @@ watch)
   ;;
 status)
   kubectl get nodes
-  echo "PostgreSQL primary: $(primary)"
+  p=$(primary)
+  echo "PostgreSQL primary: $p on $($K get pod "$p" -o jsonpath='{.spec.nodeName}')"
+  # No planned switchover here: without a WAL archive, CloudNativePG held a switchover's promotion back
+  # waiting for WAL only the old primary had (2026-12-16). kill-pg-primary moves the primary instead.
   $K get pods -o wide
   ;;
 *) sed -n '2,20p' "$0"; exit 1 ;;
