@@ -12,6 +12,10 @@ for n in 1 2 3; do
   for f in k3s/*.yaml; do
     ssh "$SSH_USER@$fip" "sudo tee /etc/rancher/k3s/config.yaml.d/$(basename "$f") >/dev/null" <"$f"
   done
+  ssh "$SSH_USER@$fip" 'sudo mkdir -p /etc/systemd/journald.conf.d'
+  ssh "$SSH_USER@$fip" "sudo tee /etc/systemd/journald.conf.d/volatile.conf >/dev/null" <node/journald-volatile.conf
+  ssh "$SSH_USER@$fip" 'sudo systemctl restart systemd-journald'
+  [[ ${JOURNAL_ONLY:-} ]] && continue
   ssh "$SSH_USER@$fip" 'sudo systemctl restart k3s'
   # another node's API answers while this one restarts
   other=$([[ $n == 1 ]] && echo "$FIP_2" || echo "$FIP_1")

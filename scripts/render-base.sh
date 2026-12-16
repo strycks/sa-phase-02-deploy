@@ -34,10 +34,12 @@ spec:
       # no Docker-link env: Service "redis" would inject REDIS_PORT=tcp://..., which Spring reads as the port
       enableServiceLinks: false
       securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
-      # leave a dead node 10 s after it is marked NotReady (16 s, k3s/10-failover.yaml), not after the default 300 s
+      # replaced 60 s after their node is NotReady (16 s, k3s/10-failover.yaml), not the default 300 s. Routing and
+      # failover already react at the NotReady mark; eviction only reschedules, and a shorter wait evicted a
+      # whole node when k3s restarted under disk stalls (2026-12-16)
       tolerations:
-        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 10}
-        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 10}
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname

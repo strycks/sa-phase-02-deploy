@@ -30,14 +30,19 @@ spec:
           prometheusSpec:
             scrapeInterval: 5s
             evaluationInterval: 15s
-            retention: 2d
+            # the TSDB in memory: on the HDD its writes and WAL fsyncs added to the stalls the demo suffers from
+            retention: 12h
+            retentionSize: 700MB
+            storageSpec:
+              emptyDir: {medium: Memory, sizeLimit: 1Gi}
             # pick up every PodMonitor and ServiceMonitor, not only the chart's own
             podMonitorSelectorNilUsesHelmValues: false
             serviceMonitorSelectorNilUsesHelmValues: false
             ruleSelectorNilUsesHelmValues: false
             resources:
-              requests: {cpu: 200m, memory: 1Gi}
-              limits: {memory: 2Gi}
+              # the in-memory TSDB is charged to the pod
+              requests: {cpu: 200m, memory: 1536Mi}
+              limits: {memory: 3Gi}
         grafana:
           admin:
             existingSecret: grafana-admin
