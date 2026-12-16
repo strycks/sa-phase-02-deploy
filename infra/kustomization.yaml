@@ -6,3 +6,4 @@ resources:
   - kafka.yaml
   - redis.yaml
   - jaeger.yaml
+  - monitoring.yaml

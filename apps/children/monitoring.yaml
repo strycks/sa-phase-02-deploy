@@ -1,0 +1,54 @@
+# Prometheus and Grafana for the demo's dashboards (observability/). Kept small: no Alertmanager, no default
+# alert rules, 2 days in memory. Grafana: kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  project: default
+  source:
+    repoURL: https://prometheus-community.github.io/helm-charts
+    chart: kube-prometheus-stack
+    targetRevision: 96.3.0
+    helm:
+      valuesObject:
+        alertmanager: {enabled: false}
+        defaultRules: {create: false}
+        # k3s runs these inside the k3s process, not as scrapeable pods
+        kubeEtcd: {enabled: false}
+        kubeControllerManager: {enabled: false}
+        kubeScheduler: {enabled: false}
+        kubeProxy: {enabled: false}
+        prometheus:
+          prometheusSpec:
+            scrapeInterval: 5s
+            evaluationInterval: 15s
+            retention: 2d
+            # pick up every PodMonitor and ServiceMonitor, not only the chart's own
+            podMonitorSelectorNilUsesHelmValues: false
+            serviceMonitorSelectorNilUsesHelmValues: false
+            ruleSelectorNilUsesHelmValues: false
+            resources:
+              requests: {cpu: 200m, memory: 1Gi}
+              limits: {memory: 2Gi}
+        grafana:
+          admin:
+            existingSecret: grafana-admin
+          grafana.ini:
+            auth.anonymous: {enabled: true, org_role: Viewer}
+            dashboards: {default_home_dashboard_path: /tmp/dashboards/failover.json}
+          sidecar:
+            dashboards:
+              searchNamespace: ALL
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]

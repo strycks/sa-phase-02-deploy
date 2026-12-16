@@ -26,6 +26,9 @@ spec:
         secretRefs:
           - name: ticket-db-init
             key: init.sql
+  monitoring:
+    customQueriesConfigMap:
+      - {name: ticket-db-queries, key: queries}
   storage:
     storageClass: local-path
     size: 5Gi

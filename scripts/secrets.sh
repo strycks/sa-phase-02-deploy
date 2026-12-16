@@ -68,3 +68,13 @@ for svc in identity waiting-room; do
     echo "created $svc-signing"
   fi
 done
+
+# Grafana's admin; viewers need no login (apps/children/monitoring.yaml)
+kubectl get namespace monitoring >/dev/null 2>&1 || kubectl create namespace monitoring
+if kubectl -n monitoring get secret grafana-admin >/dev/null 2>&1; then
+  echo "kept    grafana-admin"
+else
+  kubectl -n monitoring create secret generic grafana-admin \
+    --from-literal=admin-user=admin --from-literal=admin-password="$(password)" >/dev/null
+  echo "created grafana-admin"
+fi
