@@ -13,14 +13,16 @@ come from the Compose topology in sa-phase-02.
    - `./demo.sh status`: 3 nodes Ready, every pod `1/1`, and which node holds the PostgreSQL primary.
    - `kubectl -n argocd get applications`: all 7 `Synced` and `Healthy`.
    - `kubectl -n ticket get cluster ticket-db`: 3 ready instances. If one stays not ready, see below.
-3. Port-forwards, each in its own terminal (keep them open):
+3. The DNS name (Cloudflare, DNS only) points at 10.10.30.131: `curl http://<name>/api/v1/events` must answer
+   200 from the LAN and from a Tailscale device.
+4. Port-forwards, each in its own terminal (keep them open):
    - `kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80`: http://localhost:3000 opens on the
      Failover dashboard. Add `?kiosk` to the URL for full screen.
    - `kubectl -n argocd port-forward svc/argocd-server 8443:80`: http://localhost:8443, user `admin`,
      password: `kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d`.
-4. **Record a backup video** of one full run (the script below) with RUN 6, in case the live run goes wrong.
+5. **Record a backup video** of one full run (the script below) with RUN 6, in case the live run goes wrong.
    Then bring the killed node back (After the demo) before the presentation.
-5. A fresh Event for the live demo: `./demo.sh seed 7`. Every RUN can be used once (its 5,000 Seats get sold);
+6. A fresh Event for the live demo: `./demo.sh seed 7`. Every RUN can be used once (its 5,000 Seats get sold);
    1, 2, 3 and 5 are spent. `demo.sh sale` runs sa-phase-02's k6 harness from a copy that lifts its cap of
    four hot-sale Events; the scenario is unchanged.
 
@@ -35,7 +37,9 @@ come from the Compose topology in sa-phase-02.
 
 ## The script
 
-k6 and kubectl talk to k3s-1: never kill k3s-1. Do the GitOps step before the node kill: Argo CD runs one
+k6 talks to the gateway's virtual IP (10.10.30.131), which kube-vip moves off a dead node, so any node can be
+killed; kubectl talks to k3s-1, so after killing k3s-1 add `--server https://<another node>:6443`. Do the GitOps
+step before the node kill: Argo CD runs one
 application controller, and if it is on the killed node, syncing waits until the node is back.
 
 | # | Do | Say | Expect |
@@ -81,7 +85,7 @@ from the primary with `./demo.sh reclone-pg N` (~2.5 min). It happened after one
 | `scale-sales` hangs at "waiting for Argo CD" | Argo CD's controller is on a dead node: Ctrl-C, carry on, it applies once the node is back. |
 | k6 output stops or errors | It runs in the background; switch to the backup video for the rest, then run `./demo.sh check 7` live anyway. |
 | A pod stuck `Terminating` on the dead node | Normal until the node is back; the system already serves from the others. |
-| Grafana blank | The port-forward died: restart it (step 3). |
+| Grafana blank | The port-forward died: restart it (step 4). |
 
 ## The honest limits (say them before someone asks)
 
@@ -93,7 +97,8 @@ from the primary with `./demo.sh reclone-pg N` (~2.5 min). It happened after one
   `unsafe-no-fsync` (demo-only; a hard-killed node rejoins with a fresh etcd member), longer KRaft and leader
   election timeouts, the journal, Prometheus and Grafana in memory.
 - **No WAL archive**, so no planned switchover: one stalled waiting for WAL only the old primary had.
-- **The gateway address.** k6 talks to k3s-1's IP; a virtual IP in front of the three gateways is next.
+- **The entry address.** One virtual IP (kube-vip) moves between the three gateways; after a power-off it moves
+  once the dead holder's 20 s lease runs out. A planned move (its pod deleted) failed none of 271 probes.
 
 ## Likely questions
 

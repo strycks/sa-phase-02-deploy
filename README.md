@@ -44,6 +44,7 @@ login to view; the admin password is in Secret `monitoring/grafana-admin`).
 | `overlays/demo/` | Replica counts and env of the demo | Argo CD (`ticket`) |
 | `observability/` | Grafana dashboards: Failover (home), Hot sale, CloudNativePG | Argo CD (`observability`) |
 | `k3s/` | k3s settings for every node (faster dead-node detection) | `scripts/k3s-tune.sh` |
+| `lb/` | kube-vip: the gateway's virtual IP 10.120.0.100 (floating IP 10.10.30.131) | Argo CD (`kube-vip`) |
 | `scripts/` | Wizard, image build, bootstrap, Secrets, generators | by hand |
 
 `base/gateway/`, the four Spring manifests in `base/` and `observability/dashboards/` are generated
