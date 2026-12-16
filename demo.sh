@@ -11,6 +11,7 @@
 #   ./demo.sh start-node N          power it back on; then ./demo.sh rejoin-node N (see there)
 #   ./demo.sh rejoin-node N         wipe k3s-N's etcd member and join it fresh (needed after a hard kill:
 #                                   etcd runs with unsafe-no-fsync, so the killed member may have lost its tail)
+#   ./demo.sh reclone-pg N          rebuild replica ticket-db-N from the primary, if it stays not ready after a rejoin
 #   ./demo.sh check [RUN]           data-integrity invariants over the Event (0 violations = pass)
 #   ./demo.sh rollout-test [RATE]   measure a rolling deploy of sales under a steady book load (default 10/s)
 #   ./demo.sh scale-sales N         commit and push sales' replica count; Argo CD rolls it out (GitOps)
@@ -112,6 +113,18 @@ rejoin-node)
   kubectl delete node "k3s-$n" --wait=true   # k3s removes the node's etcd member with it
   ssh "$SSH_USER@$(fip "$n")" 'sudo systemctl start k3s'
   echo "$(stamp) k3s-$n rejoining with an empty etcd member"
+  ;;
+reclone-pg)
+  # A primary killed with its node may hold a few bytes of WAL no standby got; once it comes back as a
+  # replica it waits for them forever ("not yet accepting connections"). Rebuild it from the primary:
+  # its volume and pod go, and CloudNativePG clones a fresh instance. Every committed write is on the others.
+  n=${1:?instance number 1-3}
+  [[ "$(primary)" != "ticket-db-$n" ]] || { echo "ticket-db-$n is the primary: refusing" >&2; exit 1; }
+  echo "$(stamp) rebuilding ticket-db-$n from $(primary)"
+  $K delete pvc "ticket-db-$n" --wait=false
+  $K delete pod "ticket-db-$n"
+  until [[ "$($K get cluster ticket-db -o jsonpath='{.status.readyInstances}')" == 3 ]]; do sleep 5; done
+  echo "$(stamp) 3 instances ready: $($K get pods -l cnpg.io/cluster=ticket-db -o name | tr '\n' ' ')"
   ;;
 check)
   RUN=${1:-1}
