@@ -16,6 +16,11 @@ topology in sa-phase-02; nothing measured here replaces those results.
 The homelab disks are mdadm RAID1 HDDs with no write cache, so etcd runs with `unsafe-no-fsync` and relaxed
 timeouts. That is a demo-only setting: never copy it to a real cluster. PostgreSQL keeps fsync on.
 
+## The demo
+
+[`docs/demo-runbook.md`](docs/demo-runbook.md): checklist, script, expected numbers and fallbacks. Every
+command is a `./demo.sh` subcommand; `./demo.sh` with no argument lists them.
+
 ## Setup
 
 ```sh
