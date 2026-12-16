@@ -100,6 +100,9 @@ EOF
 DB="jdbc:postgresql://ticket-db-rw:5432/ticket"
 KAFKA="events-kafka-bootstrap:9092"
 JWKS_IDENTITY="http://identity:8080/.well-known/jwks.json"
+# Sentinel tells the clients which Redis is primary (infra/redis.yaml); the same settings as the HA overlay
+SENTINELS="redis-sentinel-0.redis-sentinel:26379,redis-sentinel-1.redis-sentinel:26379,redis-sentinel-2.redis-sentinel:26379"
+redis_env() { env SPRING_DATA_REDIS_SENTINEL_MASTER ticket; env SPRING_DATA_REDIS_SENTINEL_NODES "$SENTINELS"; }
 
 spring sales "$(env SPRING_DATASOURCE_URL $DB; secret_env SPRING_DATASOURCE_PASSWORD db-sales
   env SPRING_KAFKA_BOOTSTRAP_SERVERS $KAFKA; env SALES_OUTBOX_ENABLED true
@@ -108,13 +111,13 @@ spring sales "$(env SPRING_DATASOURCE_URL $DB; secret_env SPRING_DATASOURCE_PASS
   env SALES_ADMISSION_JWK_SET_URI http://waiting-room:8080/.well-known/jwks.json)"
 
 spring identity "$(env SPRING_DATASOURCE_URL $DB; secret_env SPRING_DATASOURCE_PASSWORD db-identity
-  env REDIS_HOST redis; env IDENTITY_SIGNING_KEY_FILE /var/lib/identity/keys/jwks.json)" \
+  redis_env; env IDENTITY_SIGNING_KEY_FILE /var/lib/identity/keys/jwks.json)" \
   identity-signing /var/lib/identity/keys
 
 spring catalogue "$(env SPRING_DATASOURCE_URL $DB; secret_env SPRING_DATASOURCE_PASSWORD db-catalogue
   env SPRING_KAFKA_BOOTSTRAP_SERVERS $KAFKA)"
 
-spring waiting-room "$(env REDIS_HOST redis; env SPRING_KAFKA_BOOTSTRAP_SERVERS $KAFKA
+spring waiting-room "$(redis_env; env SPRING_KAFKA_BOOTSTRAP_SERVERS $KAFKA
   env SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI $JWKS_IDENTITY
   env WAITING_ROOM_ADMISSIONS_PER_SECOND 50; env WAITING_ROOM_PLACES_PER_ADDRESS 1
   env WAITING_ROOM_SIGNING_KEY_FILE /var/lib/waiting-room/keys/jwks.json)" \

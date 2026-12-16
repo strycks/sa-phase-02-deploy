@@ -40,7 +40,8 @@ spec:
           env:
             - {name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70"}
             - {name: OTLP_TRACES_ENDPOINT, value: "http://jaeger:4318/v1/traces"}
-            - {name: REDIS_HOST, value: "redis"}
+            - {name: SPRING_DATA_REDIS_SENTINEL_MASTER, value: "ticket"}
+            - {name: SPRING_DATA_REDIS_SENTINEL_NODES, value: "redis-sentinel-0.redis-sentinel:26379,redis-sentinel-1.redis-sentinel:26379,redis-sentinel-2.redis-sentinel:26379"}
             - {name: SPRING_KAFKA_BOOTSTRAP_SERVERS, value: "events-kafka-bootstrap:9092"}
             - {name: SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI, value: "http://identity:8080/.well-known/jwks.json"}
             - {name: WAITING_ROOM_ADMISSIONS_PER_SECOND, value: "50"}

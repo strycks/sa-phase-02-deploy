@@ -43,7 +43,8 @@ spec:
             - {name: SPRING_DATASOURCE_URL, value: "jdbc:postgresql://ticket-db-rw:5432/ticket"}
             - name: SPRING_DATASOURCE_PASSWORD
               valueFrom: {secretKeyRef: {name: db-identity, key: password}}
-            - {name: REDIS_HOST, value: "redis"}
+            - {name: SPRING_DATA_REDIS_SENTINEL_MASTER, value: "ticket"}
+            - {name: SPRING_DATA_REDIS_SENTINEL_NODES, value: "redis-sentinel-0.redis-sentinel:26379,redis-sentinel-1.redis-sentinel:26379,redis-sentinel-2.redis-sentinel:26379"}
             - {name: IDENTITY_SIGNING_KEY_FILE, value: "/var/lib/identity/keys/jwks.json"}
           startupProbe:
             httpGet: {path: /actuator/health/liveness, port: management}
