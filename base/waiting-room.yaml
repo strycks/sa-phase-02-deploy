@@ -29,6 +29,7 @@ spec:
           whenUnsatisfiable: ScheduleAnyway
           labelSelector:
             matchLabels: {app: waiting-room}
+      terminationGracePeriodSeconds: 45
       containers:
         - name: waiting-room
           image: localhost/ticket/waiting-room:7c62f0b
@@ -48,6 +49,11 @@ spec:
             - {name: WAITING_ROOM_ADMISSIONS_PER_SECOND, value: "50"}
             - {name: WAITING_ROOM_PLACES_PER_ADDRESS, value: "1"}
             - {name: WAITING_ROOM_SIGNING_KEY_FILE, value: "/var/lib/waiting-room/keys/jwks.json"}
+          # keep serving while the endpoint removal reaches the gateway (CoreDNS cache, then nginx's
+          # resolver valid=5s): a pod stopped by a rolling deploy must not take requests down with it
+          lifecycle:
+            preStop:
+              sleep: {seconds: 15}
           startupProbe:
             httpGet: {path: /actuator/health/liveness, port: management}
             periodSeconds: 2

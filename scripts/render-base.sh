@@ -44,6 +44,7 @@ spec:
           whenUnsatisfiable: ScheduleAnyway
           labelSelector:
             matchLabels: {app: $name}
+      terminationGracePeriodSeconds: 45
       containers:
         - name: $name
           image: localhost/ticket/$name:$TAG
@@ -56,6 +57,11 @@ spec:
             - {name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70"}
             - {name: OTLP_TRACES_ENDPOINT, value: "http://jaeger:4318/v1/traces"}
 $extra_env
+          # keep serving while the endpoint removal reaches the gateway (CoreDNS cache, then nginx's
+          # resolver valid=5s): a pod stopped by a rolling deploy must not take requests down with it
+          lifecycle:
+            preStop:
+              sleep: {seconds: 15}
           startupProbe:
             httpGet: {path: /actuator/health/liveness, port: management}
             periodSeconds: 2
