@@ -12,6 +12,7 @@
 #   ./demo.sh rejoin-node N         wipe k3s-N's etcd member and join it fresh (needed after a hard kill:
 #                                   etcd runs with unsafe-no-fsync, so the killed member may have lost its tail)
 #   ./demo.sh check [RUN]           data-integrity invariants over the Event (0 violations = pass)
+#   ./demo.sh watch                 one status line a second: nodes, primaries, ready pods, a live request
 #   ./demo.sh status                nodes, PostgreSQL primary, pods
 #
 # k6 reaches the gateway on k3s-1 (BASE_URL): kill k3s-2 or k3s-3 during a sale, or set BASE_URL to another node.
@@ -113,6 +114,20 @@ rejoin-node)
 check)
   RUN=${1:-1}
   psql_primary -v events="Loadtest Hot Sale $RUN" <"$APP/loadtest/sql/invariants-v2.sql"
+  ;;
+watch)
+  # one line a second, for the projector and as the fault's timeline (tee it to a file to keep it)
+  while true; do
+    probe=$(curl -s -o /dev/null -m 2 -w '%{http_code} %{time_total}' "$BASE_URL/api/v1/events" || true)
+    redis=""
+    for i in 0 1 2; do
+      redis=$(timeout 2 $K exec "redis-sentinel-$i" -- redis-cli -p 26379 sentinel get-master-addr-by-name ticket \
+        2>/dev/null | head -n1 | cut -d. -f1) && [[ -n $redis ]] && break
+    done
+    { kubectl get nodes -o json --request-timeout=3s; $K get pods,clusters.postgresql.cnpg.io -o json --request-timeout=3s; } \
+      2>/dev/null | python3 scripts/watch.py "$probe" "$redis"
+    sleep 1
+  done
   ;;
 status)
   kubectl get nodes
