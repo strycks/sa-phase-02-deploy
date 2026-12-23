@@ -7,19 +7,24 @@ come from the Compose topology in sa-phase-02.
 
 ## The day before: presenting from the school's network
 
-The laptop reaches the homelab only through Tailscale there (OpenWrt advertises 10.10.10.0/24, 10.10.20.0/24 and
-10.10.30.0/24). Check all of it from a network that is not home, a phone hotspot, before the day:
+Every command runs on the home PC (`fedora`, Tailscale 100.116.31.106), over SSH from the presenting laptop: kubectl,
+k9s, `demo.sh` and k6 stay on the home LAN exactly as rehearsed, and Tailscale carries only the SSH session and
+the browser tabs (OpenWrt advertises 10.10.10.0/24, 10.10.20.0/24 and 10.10.30.0/24; port 80 of the nodes is open
+to the tailnet). Check from a network that is not home, a phone hotspot, before the day:
 
-1. `sudo tailscale set --accept-routes` once on this laptop (Linux does not accept subnet routes by default).
-2. `scripts/load-vm.sh` once: the k6 load VM next to the cluster, and SSH and the Kubernetes API reachable from
-   the tailnet. With `LOAD_FIP` set in homelab.env, `./demo.sh sale` runs k6 there: only the commands and the
-   dashboards cross Tailscale, not the sale's ~465 requests/s.
-3. On the hotspot, every one of these must work:
-   - `curl http://web.strycks.dpdns.org/api/v1/events` (200) and the Grafana and Argo CD tabs
-   - `kubectl --kubeconfig ~/.kube/k3s-demo.yaml get nodes`
-   - `ssh hl-server true` (kill-node and start-node go through it) and `ssh ubuntu@<LOAD_FIP> true`
-   - a short sale: `./demo.sh seed 13 && ./demo.sh sale 13 50`, then `./demo.sh sale-log 13`
-4. Keep the backup video on the laptop itself, not streamed: the school's network is the part nobody rehearsed.
+1. `ssh ngochant@100.116.31.106`, then everything inside **tmux** (`tmux new -s demo`, later `tmux attach -t demo`):
+   a dropped SSH session must not end `watch` or a command halfway. k6 runs in the background anyway.
+2. In the laptop's browser: http://web.strycks.dpdns.org/api/v1/events (200), http://grafana.strycks.dpdns.org and
+   http://argocd.strycks.dpdns.org. On a Linux laptop: `sudo tailscale set --accept-routes` first (macOS and
+   phones accept subnet routes by default). If a name does not resolve, try http://10.10.30.131 to tell DNS
+   from routing.
+3. The home PC must stay on: suspend on AC is off (`gsettings get org.gnome.settings-daemon.plugins.power
+   sleep-inactive-ac-type` prints `'nothing'`), and do not log out of it.
+4. Keep the backup video on the presenting laptop itself, not streamed.
+
+Fallback if SSH to the home PC is not possible: `scripts/load-vm.sh` creates a k6 load VM next to the cluster and
+opens SSH and the Kubernetes API of the nodes to the tailnet; with `LOAD_FIP` set in homelab.env, `./demo.sh
+sale` runs k6 there.
 
 ## Before the presentation (T-60 min)
 
