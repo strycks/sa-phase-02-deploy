@@ -90,6 +90,7 @@ from the primary with `./demo.sh reclone-pg N` (~2.5 min). It happened after one
 | k6 output stops or errors | It runs in the background; switch to the backup video for the rest, then run `./demo.sh check 7` live anyway. |
 | A pod stuck `Terminating` on the dead node | Normal until the node is back; the system already serves from the others. |
 | Grafana blank | The port-forward died: restart it (step 4). |
+| Argo CD shows `ticket` Progressing, "Caused by Service:ticket/gateway-vip" | kube-vip serves the address but its one status write was lost (seen after the 2026-12-16 setup): `kubectl -n ticket patch svc gateway-vip --subresource=status --type=merge -p '{"status":{"loadBalancer":{"ingress":[{"ip":"10.120.0.100","ports":[{"port":80,"protocol":"TCP"}]}]}}}'`. Cosmetic: traffic is unaffected. |
 
 ## The honest limits (say them before someone asks)
 
