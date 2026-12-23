@@ -10,8 +10,12 @@ topology in sa-phase-02; nothing measured here replaces those results.
 
 - 3 OpenStack VMs (6 vCPU, 10 GB RAM, 40 GB disk each), every one a k3s server: control plane, embedded etcd,
   and workloads. Any one node can die.
-- PostgreSQL: CloudNativePG, 3 instances. Kafka: Strimzi, 1 broker (3 later). Redis: 1 instance (Sentinel later).
+- PostgreSQL: CloudNativePG, 3 instances. Kafka: Strimzi, 3 brokers. Redis: 3 instances under Sentinel.
 - Argo CD syncs this repository (read-only deploy key).
+- Images: sa-phase-02's CI publishes each main commit to `ghcr.io/14m6d4/sa-phase-02/<service>:<full SHA>`;
+  Argo CD Image Updater commits the newest tag to `overlays/demo` (its own write deploy key), and Argo CD
+  rolls it out. `./demo.sh pipeline` follows a change through every stage.
+- Secrets: SealedSecrets in `secrets/`, opened in the cluster by the Sealed Secrets controller.
 
 The homelab disks are mdadm RAID1 HDDs with no write cache, so etcd runs with `unsafe-no-fsync` and relaxed
 timeouts. That is a demo-only setting: never copy it to a real cluster. PostgreSQL keeps fsync on.
@@ -25,9 +29,9 @@ command is a `./demo.sh` subcommand; `./demo.sh help` lists them.
 
 ```sh
 scripts/homelab-wizard.sh   # OpenStack project, network and the 3 VMs; writes homelab.env
-scripts/images.sh           # build the service images from ../sa-phase-02 and import them on every node
 export KUBECONFIG=~/.kube/k3s-demo.yaml
-scripts/bootstrap.sh        # Argo CD, repository access, Secrets, then the root Application
+scripts/bootstrap.sh        # Argo CD, repository access, the sealing key, then the root Application
+scripts/sealing-key.sh backup   # once the controller runs: keep its key off the cluster
 ```
 
 Grafana: `kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80`, then http://localhost:3000 (no
@@ -45,8 +49,10 @@ login to view; the admin password is in Secret `monitoring/grafana-admin`).
 | `observability/` | Grafana dashboards: Failover (home), Hot sale, CloudNativePG | Argo CD (`observability`) |
 | `k3s/` | k3s settings for every node (faster dead-node detection) | `scripts/k3s-tune.sh` |
 | `lb/` | kube-vip: the gateway's virtual IP 10.120.0.100 (floating IP 10.10.30.131) | Argo CD (`kube-vip`) |
-| `scripts/` | Wizard, image build, bootstrap, Secrets, generators | by hand |
+| `secrets/` | SealedSecrets: database passwords and init SQL, signing keys, Grafana admin, Image Updater's key | Argo CD (`secrets`) |
+| `apps/children/image-updater*.yaml` | Image Updater and the images it keeps current | Argo CD (`root`) |
+| `scripts/` | Wizard, bootstrap, Secrets, sealing key, generators | by hand |
 
 `base/gateway/`, the four Spring manifests in `base/` and `observability/dashboards/` are generated
 (`sync-gateway.sh`, `render-base.sh`, `dashboards.py`):
-edit the scripts, not the files. Secrets never enter git: `scripts/secrets.sh` creates them in the cluster.
+edit the scripts, not the files. Secrets enter git only sealed: `scripts/secrets.sh` writes `secrets/`.

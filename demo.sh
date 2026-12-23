@@ -15,6 +15,7 @@
 #   ./demo.sh check [RUN]           data-integrity invariants over the Event (0 violations = pass)
 #   ./demo.sh rollout-test [RATE]   measure a rolling deploy of sales under a steady book load (default 10/s)
 #   ./demo.sh scale-sales N         commit and push sales' replica count; Argo CD rolls it out (GitOps)
+#   ./demo.sh pipeline              follow a code change: sa-phase-02 main -> CI -> GHCR -> Image Updater -> rollout
 #   ./demo.sh watch                 one status line a second: nodes, primaries, ready pods, a live request
 #   ./demo.sh status                nodes, PostgreSQL primary, pods
 #
@@ -200,6 +201,26 @@ scale-sales)
   until [[ "$($K get deploy sales -o jsonpath='{.spec.replicas}')" == "$n" ]]; do sleep 1; done
   echo "$(stamp) Argo CD synced it; waiting for the pods"
   $K rollout status deploy/sales --timeout=600s
+  ;;
+pipeline)
+  # the code path, one line per change: a commit on sa-phase-02 main -> CI publishes its images to GHCR ->
+  # Image Updater commits the new tag here -> Argo CD rolls it out. Ctrl-C to stop.
+  set +e
+  last=""
+  while true; do
+    head=$(gh api repos/14m6d4/sa-phase-02/commits/main --jq '.sha[0:7] + " " + (.commit.message | split("\n")[0])' 2>/dev/null)
+    sha=${head%% *}
+    ci=$(gh api "repos/14m6d4/sa-phase-02/actions/runs?branch=main&event=push&per_page=10" \
+      --jq "[.workflow_runs[] | select(.name == \"CI\" and (.head_sha | startswith(\"$sha\")))][0] | .status + \" \" + (.conclusion // \"\")" 2>/dev/null)
+    bump=$(gh api "repos/strycks/sa-phase-02-deploy/commits?sha=$(git rev-parse --abbrev-ref HEAD)&path=overlays/demo/kustomization.yaml&per_page=1" \
+      --jq '.[0] | select(.commit.author.name == "argocd-image-updater") | .commit.message' 2>/dev/null \
+      | grep -o -- '-> [0-9a-f]\{7\}' | tail -1 | cut -c4-)
+    running=$($K get pods -l app=sales -o jsonpath='{range .items[?(@.status.containerStatuses[0].ready==true)]}{.spec.containers[0].image}{"\n"}{end}' 2>/dev/null \
+      | sed 's/.*://' | cut -c1-7 | sort | uniq -c | awk '{printf "%s x%s ", $2, $1}')
+    now="main ${head:-?} | CI ${ci:-not started} | Image Updater ${bump:-no bump yet} | sales ready: ${running:-none}"
+    [[ "$now" != "$last" ]] && echo "$(stamp) $now" && last=$now
+    sleep 10
+  done
   ;;
 watch)
   # one line a second, for the projector and as the fault's timeline (tee it to a file to keep it);

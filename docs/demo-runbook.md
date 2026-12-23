@@ -11,7 +11,9 @@ come from the Compose topology in sa-phase-02.
    start k3s-1 k3s-2 k3s-3`. Give them 15 minutes on the HDD.
 2. Health, from `~/Documents/sa-phase-02-deploy`, with `export KUBECONFIG=~/.kube/k3s-demo.yaml`:
    - `./demo.sh status`: 3 nodes Ready, every pod `1/1`, and which node holds the PostgreSQL primary.
-   - `kubectl -n argocd get applications`: all 7 `Synced` and `Healthy`.
+   - `kubectl -n argocd get applications`: all 10 `Synced` and `Healthy`.
+   - `kubectl -n argocd get imageupdater ticket`: `READY True`, and `./demo.sh pipeline` shows the same short SHA
+     for main, Image Updater and the running sales pods.
    - `kubectl -n ticket get cluster ticket-db`: 3 ready instances. If one stays not ready, see below.
 3. The DNS name (Cloudflare, DNS only) points at 10.10.30.131: `curl http://<name>/api/v1/events` must answer
    200 from the LAN and from a Tailscale device.
@@ -44,14 +46,16 @@ application controller, and if it is on the killed node, syncing waits until the
 
 | # | Do | Say | Expect |
 | --- | --- | --- | --- |
-| 1 | Show Argo CD's app tree | "Everything in this cluster comes from git. Three servers; every tier has a copy on another server: PostgreSQL 3 instances, Kafka 3 brokers, Redis under Sentinel, two of each service." | 7 apps Synced/Healthy |
+| 0 | At the very start of the talk: merge a small, visible change to sa-phase-02 main (or have it merged), and leave `./demo.sh pipeline` running in a spare terminal | "I just merged a code change. I won't touch the cluster: watch it arrive by itself." | CI publishes in ~6.5 min, Image Updater commits within 1 min, Argo CD syncs within 2 min, then the rollout: live ~10-14 min after the merge, so show it at step 8 |
+| 1 | Show Argo CD's app tree | "Everything in this cluster comes from git. Three servers; every tier has a copy on another server: PostgreSQL 3 instances, Kafka 3 brokers, Redis under Sentinel, two of each service." | 10 apps Synced/Healthy |
 | 2 | `./demo.sh sale 7 50` | "A hot sale: 5,000 Seats, 50 buyers arriving per second, through the Waiting Room." | ~20 s of logins, then Requests and Orders rise on Grafana |
 | 3 | `./demo.sh scale-sales 3` | "A change, the GitOps way: I don't touch the cluster, I push to git. Argo CD applies it." | "Argo CD synced it" ~10 s after the push; a 3rd sales pod in the Argo CD tree. Do not wait for it to be ready (minutes on this disk): go on |
 | 4 | `./demo.sh kill-pg-primary` | "Now I kill the database primary." | prints the new primary after ~45 s; it is on another server |
 | 5 | `./demo.sh status \| sed -n 5p`, then `./demo.sh kill-node N` with N the new primary's node | "And now I pull the power on that whole server. Not a container: the VM." | watch: `k3s-N:DOWN` after ~16 s; sales 0/2 while there is no primary; new primary at ~70 s; sales back at ~85 s |
 | 6 | Point at the watch and Grafana | "Kubernetes noticed in 16 seconds. CloudNativePG promoted a standby that already had every committed write, because one standby is synchronous." | 5xx spike, then back to 0 |
 | 7 | About 2 minutes after the sale ended: `./demo.sh check 7` | "The question that matters: did we sell any Seat twice, lose a payment, or leave a charge un-voided?" | the 11 invariants, all `0` |
-| 8 | Close | The honest limits (below) | |
+| 8 | Back to the `pipeline` terminal, then the Argo CD history of `ticket` | "The change I merged at the start: CI built and published it, Image Updater committed the new tag to the deploy repo, Argo CD rolled it out. Nobody ran kubectl or SSH." | one line per stage; the last shows the new SHA on both sales pods |
+| 9 | Close | The honest limits (below) | |
 
 ## After the demo
 
@@ -89,6 +93,10 @@ from the primary with `./demo.sh reclone-pg N` (~2.5 min). It happened after one
 
 ## The honest limits (say them before someone asks)
 
+- **Every push to sa-phase-02 main rolls all five services**, docs included: CI publishes a new tag for each
+  commit. Merge nothing there during the sale except the one change of step 0, and merge that before the sale:
+  a rolling deploy under load failed 6.5% of requests on this disk.
+
 - **One physical server.** The 3 VMs share one DL380 and one RAID1 of HDDs: this survives the loss of a
   server, not of the machine.
 - **The disk.** fdatasync p99 is 388 ms (fio, 2026-12-15), so failover takes ~70 s, pods start slowly and
@@ -109,5 +117,14 @@ from the primary with `./demo.sh reclone-pg N` (~2.5 min). It happened after one
   the most advanced standby. With no standby left, the primary keeps writing (not strict), as in ADR 0007.
 - *Why 70 seconds?* 16 s to call the node dead, ~20 s for CloudNativePG to decide, ~25 s for the standby
   to stop replicating and start promoting, 11 s to promote on this disk.
+- *How does code get into the cluster?* sa-phase-02's CI publishes each main commit's images to GHCR, tagged
+  with the full commit SHA. Argo CD Image Updater (in the cluster) sees the newer build and commits the tag
+  to this repo's `overlays/demo/kustomization.yaml` with its own write deploy key; Argo CD syncs that commit.
+  The app repo knows nothing about the cluster, and every running version is a commit here: `git revert` is
+  the rollback.
+- *Where are the passwords and keys?* In git, encrypted: `secrets/` holds SealedSecrets that only the Sealed
+  Secrets controller's private key can open. The key itself is backed up off the cluster
+  (`scripts/sealing-key.sh`). The one Secret outside git is Argo CD's read key for this repo, since Argo CD
+  needs it before it can read anything.
 - *Why Kubernetes for a course project?* The phase 2 measurements stay on Compose; this cluster shows
   operability: self-healing, failover across servers, every change through git.
