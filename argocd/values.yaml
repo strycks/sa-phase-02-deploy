@@ -1,0 +1,34 @@
+# Argo CD's own Helm values, installed by scripts/bootstrap.sh (Argo CD does not manage itself here).
+# After editing: helm upgrade argocd argo/argo-cd -n argocd --version <ARGOCD_CHART_VERSION> -f argocd/values.yaml
+dex:
+  enabled: false
+notifications:
+  enabled: false
+configs:
+  params:
+    server.insecure: true
+  cm:
+    # Service health, as built in, except that a kube-vip LoadBalancer also counts as Healthy once kube-vip
+    # announces its address (annotation kube-vip.io/vipHost, rewritten on every move). kube-vip writes the
+    # Service's status.loadBalancer only once, and it was lost twice: after its first setup (2026-12-16) and
+    # after k3s-2 was deleted and rejoined (2026-12-23). Traffic was fine both times, but Argo CD showed the
+    # whole ticket app Progressing for good.
+    resource.customizations.health.Service: |
+      hs = {}
+      if obj.spec.type ~= "LoadBalancer" then
+        hs.status = "Healthy"
+        return hs
+      end
+      if obj.status ~= nil and obj.status.loadBalancer ~= nil and obj.status.loadBalancer.ingress ~= nil
+          and #obj.status.loadBalancer.ingress > 0 then
+        hs.status = "Healthy"
+        return hs
+      end
+      if obj.metadata.annotations ~= nil and obj.metadata.annotations["kube-vip.io/vipHost"] ~= nil then
+        hs.status = "Healthy"
+        hs.message = "kube-vip announces it from " .. obj.metadata.annotations["kube-vip.io/vipHost"]
+        return hs
+      end
+      hs.status = "Progressing"
+      hs.message = "Waiting for a load balancer address"
+      return hs

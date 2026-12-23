@@ -41,6 +41,7 @@ login to view; the admin password is in Secret `monitoring/grafana-admin`).
 
 | Path | What | Synced by |
 | --- | --- | --- |
+| `argocd/values.yaml` | Argo CD's own Helm values, including the kube-vip Service health check | `helm` (`bootstrap.sh`) |
 | `apps/root.yaml` | App of apps, applied once by `bootstrap.sh` | `kubectl apply` |
 | `apps/children/` | One Application per component, ordered by sync wave | Argo CD (`root`) |
 | `infra/` | CloudNativePG cluster, Strimzi Kafka, Redis, Jaeger | Argo CD (`infra`) |

@@ -11,7 +11,7 @@ come from the Compose topology in sa-phase-02.
    start k3s-1 k3s-2 k3s-3`. Give them 15 minutes on the HDD.
 2. Health, from `~/Documents/sa-phase-02-deploy`, with `export KUBECONFIG=~/.kube/k3s-demo.yaml`:
    - `./demo.sh status`: 3 nodes Ready, every pod `1/1`, and which node holds the PostgreSQL primary.
-   - `kubectl -n argocd get applications`: all 10 `Synced` and `Healthy`.
+   - `kubectl -n argocd get applications`: all 11 `Synced` and `Healthy`.
    - `kubectl -n argocd get imageupdater ticket`: `READY True`, and `./demo.sh pipeline` shows the same short SHA
      for main, Image Updater and the running sales pods.
    - `kubectl -n ticket get cluster ticket-db`: 3 ready instances. If one stays not ready, see below.
@@ -47,11 +47,11 @@ application controller, and if it is on the killed node, syncing waits until the
 | # | Do | Say | Expect |
 | --- | --- | --- | --- |
 | 0 | At the very start of the talk: merge a small, visible change to sa-phase-02 main (or have it merged), and leave `./demo.sh pipeline` running in a spare terminal | "I just merged a code change. I won't touch the cluster: watch it arrive by itself." | CI publishes in ~6.5 min, Image Updater commits within 1 min, Argo CD syncs within 2 min, then the rollout: live ~10-14 min after the merge, so show it at step 8 |
-| 1 | Show Argo CD's app tree | "Everything in this cluster comes from git. Three servers; every tier has a copy on another server: PostgreSQL 3 instances, Kafka 3 brokers, Redis under Sentinel, two of each service." | 10 apps Synced/Healthy |
+| 1 | Show Argo CD's app tree | "Everything in this cluster comes from git. Three servers; every tier has a copy on another server: PostgreSQL 3 instances, Kafka 3 brokers, Redis under Sentinel, two of each service." | 11 apps Synced/Healthy |
 | 2 | `./demo.sh sale 7 50` | "A hot sale: 5,000 Seats, 50 buyers arriving per second, through the Waiting Room." | ~20 s of logins, then Requests and Orders rise on Grafana |
 | 3 | `./demo.sh scale-sales 3` | "A change, the GitOps way: I don't touch the cluster, I push to git. Argo CD applies it." | "Argo CD synced it" ~10 s after the push; a 3rd sales pod in the Argo CD tree. Do not wait for it to be ready (minutes on this disk): go on |
 | 4 | `./demo.sh kill-pg-primary` | "Now I kill the database primary." | prints the new primary after ~45 s; it is on another server |
-| 5 | `./demo.sh status \| sed -n 5p`, then `./demo.sh kill-node N` with N the new primary's node | "And now I pull the power on that whole server. Not a container: the VM." | watch: `k3s-N:DOWN` after ~16 s; sales 0/2 while there is no primary; new primary at ~70 s; sales back at ~85 s |
+| 5 | `./demo.sh status \| sed -n 5p`, then `./demo.sh kill-node N` with N the new primary's node | "And now I pull the power on that whole server. Not a container: the VM." | watch: `k3s-N:DOWN` after ~16 s; sales 0/2 while there is no primary; new primary at ~55-70 s; sales back at ~65-85 s. If N also holds the virtual IP (`kubectl -n ticket get svc gateway-vip -o jsonpath='{.metadata.annotations.kube-vip\.io/vipHost}'`), requests time out for ~20 s until it moves |
 | 6 | Point at the watch and Grafana | "Kubernetes noticed in 16 seconds. CloudNativePG promoted a standby that already had every committed write, because one standby is synchronous." | 5xx spike, then back to 0 |
 | 7 | About 2 minutes after the sale ended: `./demo.sh check 7` | "The question that matters: did we sell any Seat twice, lose a payment, or leave a charge un-voided?" | the 11 invariants, all `0` |
 | 8 | Back to the `pipeline` terminal, then the Argo CD history of `ticket` | "The change I merged at the start: CI built and published it, Image Updater committed the new tag to the deploy repo, Argo CD rolled it out. Nobody ran kubectl or SSH." | one line per stage; the last shows the new SHA on both sales pods |
@@ -74,6 +74,7 @@ from the primary with `./demo.sh reclone-pg N` (~2.5 min). It happened after one
 
 | Rehearsal | Result |
 | --- | --- |
+| Node holding both the virtual IP and the primary hard-killed, RUN 12 (2026-12-23), 50 arrivals/s, k6 through the virtual IP | NotReady at ~10 s; the virtual IP answered from k3s-3 at 23 s (none of its probes answered in between); new primary at 56 s; `GET /events` back to 200 at 65 s (502 from the gateway in between: no service ready without a primary); 6.45% of 102,595 requests failed, 73 buyers paid; **0 invariant violations**. k3s-2 rejoined with no replica rebuild. |
 | Full demo, RUN 3 (2026-12-16): GitOps change, primary pod killed, then its new node hard-killed, in one 3-minute sale | Argo CD applied the push in 10 s; pod kill: new primary in 47 s; node kill: NotReady at 16 s, failover decided at 36 s, promoted at 72 s, sales serving at 83 s; 2.04% of 113,243 requests failed, 48 buyers paid; **0 invariant violations** |
 | Node `k3s-2` hard-killed mid-sale, holding the primary (2026-12-16, before the second operator) | 0.39% of 130,534 requests failed; 0 invariant violations |
 | PostgreSQL primary pod killed mid-sale (2026-12-15, Kafka and Redis single) | new primary after 38 s; 0.98% of 119,182 requests failed; 0 violations; 142 Orders Paid in the database, 140 seen as paid by k6 (2 replies lost in the failover, no Order lost) |
@@ -90,7 +91,7 @@ from the primary with `./demo.sh reclone-pg N` (~2.5 min). It happened after one
 | k6 output stops or errors | It runs in the background; switch to the backup video for the rest, then run `./demo.sh check 7` live anyway. |
 | A pod stuck `Terminating` on the dead node | Normal until the node is back; the system already serves from the others. |
 | Grafana blank | The port-forward died: restart it (step 4). |
-| Argo CD shows `ticket` Progressing, "Caused by Service:ticket/gateway-vip" | kube-vip serves the address but its one status write was lost (seen after the 2026-12-16 setup): `kubectl -n ticket patch svc gateway-vip --subresource=status --type=merge -p '{"status":{"loadBalancer":{"ingress":[{"ip":"10.120.0.100","ports":[{"port":80,"protocol":"TCP"}]}]}}}'`. Cosmetic: traffic is unaffected. |
+| Argo CD shows `ticket` Progressing, "Caused by Service:ticket/gateway-vip" | Should no longer happen: Argo CD counts the Service Healthy once kube-vip announces it (`argocd/values.yaml`). If it does, check `kubectl -n ticket get svc gateway-vip -o yaml` for the `kube-vip.io/vipHost` annotation; traffic is what matters: `curl http://10.10.30.131/api/v1/events`. |
 
 ## The honest limits (say them before someone asks)
 
@@ -107,7 +108,8 @@ from the primary with `./demo.sh reclone-pg N` (~2.5 min). It happened after one
   election timeouts, the journal, Prometheus and Grafana in memory.
 - **No WAL archive**, so no planned switchover: one stalled waiting for WAL only the old primary had.
 - **The entry address.** One virtual IP (kube-vip) moves between the three gateways; after a power-off it moves
-  once the dead holder's 20 s lease runs out. A planned move (its pod deleted) failed none of 271 probes.
+  once the dead holder's 20 s lease runs out: 23 s measured (2026-12-23), so clients see ~20 s of timeouts
+  before the first answer from another node. A planned move (its pod deleted) failed none of 271 probes.
 
 ## Likely questions
 

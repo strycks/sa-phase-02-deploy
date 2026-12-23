@@ -12,10 +12,7 @@ REPO=git@github.com:strycks/sa-phase-02-deploy.git
 
 helm repo add argo https://argoproj.github.io/argo-helm >/dev/null
 helm upgrade --install argocd argo/argo-cd --namespace argocd --create-namespace \
-  --version "$ARGOCD_CHART_VERSION" --wait \
-  --set dex.enabled=false \
-  --set notifications.enabled=false \
-  --set 'configs.params.server\.insecure=true'
+  --version "$ARGOCD_CHART_VERSION" --wait -f argocd/values.yaml
 
 # This repository, read through its read-only deploy key.
 kubectl -n argocd create secret generic repo-deploy \
