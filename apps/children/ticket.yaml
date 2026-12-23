@@ -9,7 +9,7 @@ spec:
   project: default
   source:
     repoURL: git@github.com:strycks/sa-phase-02-deploy.git
-    targetRevision: feat/k3s-gitops
+    targetRevision: main
     path: overlays/demo
   destination:
     server: https://kubernetes.default.svc
