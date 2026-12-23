@@ -34,8 +34,15 @@ scripts/bootstrap.sh        # Argo CD, repository access, the sealing key, then 
 scripts/sealing-key.sh backup   # once the controller runs: keep its key off the cluster
 ```
 
-Grafana: `kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80`, then http://localhost:3000 (no
-login to view; the admin password is in Secret `monitoring/grafana-admin`).
+The operations UIs, by name on the gateway's virtual IP (`base/gateway/tools.conf`; DNS A records to
+10.10.30.131, LAN and Tailscale only):
+
+| Name | What | Login |
+| --- | --- | --- |
+| http://grafana.strycks.dpdns.org | Dashboards: Failover (home), Hot sale, CloudNativePG | none to view; admin in Secret `monitoring/grafana-admin` |
+| http://prometheus.strycks.dpdns.org | Metrics and targets | none |
+| http://jaeger.strycks.dpdns.org | Traces through the gateway and services | none |
+| http://argocd.strycks.dpdns.org | Applications, sync history, Image Updater's commits | `admin`, see `bootstrap.sh`'s last lines |
 
 ## Layout
 

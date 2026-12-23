@@ -17,11 +17,11 @@ come from the Compose topology in sa-phase-02.
    - `kubectl -n ticket get cluster ticket-db`: 3 ready instances. If one stays not ready, see below.
 3. The DNS name (Cloudflare, DNS only) points at 10.10.30.131: `curl http://<name>/api/v1/events` must answer
    200 from the LAN and from a Tailscale device.
-4. Port-forwards, each in its own terminal (keep them open):
-   - `kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80`: http://localhost:3000 opens on the
-     Failover dashboard. Add `?kiosk` to the URL for full screen.
-   - `kubectl -n argocd port-forward svc/argocd-server 8443:80`: http://localhost:8443, user `admin`,
+4. Browser tabs, no port-forwards (they go through the gateway's virtual IP, so they survive a node kill too):
+   - http://grafana.strycks.dpdns.org opens on the Failover dashboard. Add `?kiosk` to the URL for full screen.
+   - http://argocd.strycks.dpdns.org, user `admin`,
      password: `kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d`.
+   - Spare: http://prometheus.strycks.dpdns.org and http://jaeger.strycks.dpdns.org.
 5. **Record a backup video** of one full run (the script below) with RUN 6, in case the live run goes wrong.
    Then bring the killed node back (After the demo) before the presentation.
 6. A fresh Event for the live demo: `./demo.sh seed 7`. Every RUN can be used once (its 5,000 Seats get sold);
@@ -90,7 +90,7 @@ from the primary with `./demo.sh reclone-pg N` (~2.5 min). It happened after one
 | `scale-sales` hangs at "waiting for Argo CD" | Argo CD's controller is on a dead node: Ctrl-C, carry on, it applies once the node is back. |
 | k6 output stops or errors | It runs in the background; switch to the backup video for the rest, then run `./demo.sh check 7` live anyway. |
 | A pod stuck `Terminating` on the dead node | Normal until the node is back; the system already serves from the others. |
-| Grafana blank | The port-forward died: restart it (step 4). |
+| Grafana or Argo CD tab errors (502) | The tool's own pod is restarting or on the dead node; the API is unaffected. Reload in a minute. |
 | Argo CD shows `ticket` Progressing, "Caused by Service:ticket/gateway-vip" | Should no longer happen: Argo CD counts the Service Healthy once kube-vip announces it (`argocd/values.yaml`). If it does, check `kubectl -n ticket get svc gateway-vip -o yaml` for the `kube-vip.io/vipHost` annotation; traffic is what matters: `curl http://10.10.30.131/api/v1/events`. |
 
 ## The honest limits (say them before someone asks)
