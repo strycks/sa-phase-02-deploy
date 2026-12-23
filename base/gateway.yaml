@@ -20,6 +20,7 @@ spec:
           volumeMounts:
             - {name: conf, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true}
             - {name: conf, mountPath: /etc/nginx/tracing.conf, subPath: tracing.conf, readOnly: true}
+            - {name: conf, mountPath: /etc/nginx/tools.conf, subPath: tools.conf, readOnly: true}
           readinessProbe:
             tcpSocket: {port: http}
             periodSeconds: 2

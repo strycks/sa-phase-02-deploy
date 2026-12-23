@@ -48,6 +48,8 @@ spec:
             existingSecret: grafana-admin
           grafana.ini:
             paths: {data: /var/lib/grafana-mem}
+            # its own name through the gateway (base/gateway/tools.conf): links and redirects use it
+            server: {root_url: http://grafana.strycks.dpdns.org}
             auth.anonymous: {enabled: true, org_role: Viewer}
             dashboards: {default_home_dashboard_path: /tmp/dashboards/failover.json}
           # Grafana's SQLite in memory: its first start runs hundreds of migrations, each an fsync, which take

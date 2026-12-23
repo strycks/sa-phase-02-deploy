@@ -13,10 +13,12 @@ rev=$(git -C "$APP" rev-parse --short HEAD)
   sed -e "s#endpoint load:4317;#endpoint jaeger.$SVC:4317;#" \
       -e "s#resolver 127.0.0.11 #resolver kube-dns.kube-system.svc.cluster.local #" \
       -e "s#server \(sales\|catalogue\|identity\|waiting-room\):8080 resolve#server \1.$SVC:8080 resolve#" \
-      "$APP/gateway/nginx.conf"
+      "$APP/gateway/nginx.conf" \
+    | sed -e '$ s#^}$#    include tools.conf;  \# deploy-only: the operations UIs by name (base/gateway/tools.conf)\n}#'
 } > base/gateway/nginx.conf
 cp "$APP/gateway/tracing.conf" base/gateway/tracing.conf
 # every Compose name must be gone
+grep -q '^    include tools.conf;' base/gateway/nginx.conf || { echo "sync-gateway: the tools include is missing" >&2; exit 1; }
 if grep -nE 'load:4317|127\.0\.0\.11|server (sales|catalogue|identity|waiting-room):' base/gateway/nginx.conf; then
   echo "sync-gateway: a Compose name survived, update the sed rules" >&2; exit 1
 fi

@@ -10,4 +10,4 @@ resources:
 configMapGenerator:
   # a new hash on every config change rolls the gateway pods
   - name: gateway
-    files: [gateway/nginx.conf, gateway/tracing.conf]
+    files: [gateway/nginx.conf, gateway/tracing.conf, gateway/tools.conf]
