@@ -205,6 +205,7 @@ SQL
   trap 'kill $k6 2>/dev/null || true' EXIT
   until grep -q 'phase=load' "$out/requests.csv" 2>/dev/null; do sleep 0.5; done
   sleep "$WARMUP"
+  git pull -q --rebase --autostash   # as in scale-sales
   start=$(date +%s.%N)
   n=$(( $(sed -n 's/.*demo\/rollout: "\([0-9]*\)".*/\1/p' overlays/demo/kustomization.yaml) + 1 ))
   sed -i "s/demo\/rollout: \"[0-9]*\"/demo\/rollout: \"$n\"/" overlays/demo/kustomization.yaml
@@ -222,6 +223,7 @@ SQL
 scale-sales)
   # the GitOps moment: the change goes to git, and Argo CD, not kubectl, puts it in the cluster
   n=${1:?replica count}
+  git pull -q --rebase --autostash   # Image Updater commits to this branch too: without this the push is rejected
   sed -i "s/  - {name: sales, count: [0-9]*}/  - {name: sales, count: $n}/" overlays/demo/kustomization.yaml
   git commit -qm "demo: run $n sales instances" overlays/demo/kustomization.yaml
   git push -q
@@ -241,8 +243,8 @@ pipeline)
     sha=${head%% *}
     ci=$(gh api "repos/14m6d4/sa-phase-02/actions/runs?branch=main&event=push&per_page=10" \
       --jq "[.workflow_runs[] | select(.name == \"CI\" and (.head_sha | startswith(\"$sha\")))][0] | .status + \" \" + (.conclusion // \"\")" 2>/dev/null)
-    bump=$(gh api "repos/strycks/sa-phase-02-deploy/commits?sha=$(git rev-parse --abbrev-ref HEAD)&path=overlays/demo/kustomization.yaml&per_page=1" \
-      --jq '.[0] | select(.commit.author.name == "argocd-image-updater") | .commit.message' 2>/dev/null \
+    bump=$(gh api "repos/strycks/sa-phase-02-deploy/commits?sha=$(git rev-parse --abbrev-ref HEAD)&path=overlays/demo/kustomization.yaml&per_page=20" \
+      --jq '[.[] | select(.commit.author.name == "argocd-image-updater")][0].commit.message // ""' 2>/dev/null \
       | grep -o -- '-> [0-9a-f]\{7\}' | tail -1 | cut -c4-)
     running=$($K get pods -l app=sales -o jsonpath='{range .items[?(@.status.containerStatuses[0].ready==true)]}{.spec.containers[0].image}{"\n"}{end}' 2>/dev/null \
       | sed 's/.*://' | cut -c1-7 | sort | uniq -c | awk '{printf "%s x%s ", $2, $1}')
