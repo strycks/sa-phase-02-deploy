@@ -5,6 +5,22 @@ whole server it moved to, and prove no Seat was sold twice. About 10 minutes. Ev
 comes from a rehearsal on this cluster (dates in the table); none of them is a phase 2 measurement, which all
 come from the Compose topology in sa-phase-02.
 
+## The day before: presenting from the school's network
+
+The laptop reaches the homelab only through Tailscale there (OpenWrt advertises 10.10.10.0/24, 10.10.20.0/24 and
+10.10.30.0/24). Check all of it from a network that is not home, a phone hotspot, before the day:
+
+1. `sudo tailscale set --accept-routes` once on this laptop (Linux does not accept subnet routes by default).
+2. `scripts/load-vm.sh` once: the k6 load VM next to the cluster, and SSH and the Kubernetes API reachable from
+   the tailnet. With `LOAD_FIP` set in homelab.env, `./demo.sh sale` runs k6 there: only the commands and the
+   dashboards cross Tailscale, not the sale's ~465 requests/s.
+3. On the hotspot, every one of these must work:
+   - `curl http://web.strycks.dpdns.org/api/v1/events` (200) and the Grafana and Argo CD tabs
+   - `kubectl --kubeconfig ~/.kube/k3s-demo.yaml get nodes`
+   - `ssh hl-server true` (kill-node and start-node go through it) and `ssh ubuntu@<LOAD_FIP> true`
+   - a short sale: `./demo.sh seed 13 && ./demo.sh sale 13 50`, then `./demo.sh sale-log 13`
+4. Keep the backup video on the laptop itself, not streamed: the school's network is the part nobody rehearsed.
+
 ## Before the presentation (T-60 min)
 
 1. VMs up (from `hl-server`, admin credentials sourced): `export OS_PROJECT_NAME=sa-phase-2; openstack server
@@ -24,8 +40,10 @@ come from the Compose topology in sa-phase-02.
    - Spare: http://prometheus.strycks.dpdns.org and http://jaeger.strycks.dpdns.org.
 5. **Record a backup video** of one full run (the script below) with RUN 6, in case the live run goes wrong.
    Then bring the killed node back (After the demo) before the presentation.
-6. A fresh Event for the live demo: `./demo.sh seed 7`. Every RUN can be used once (its 5,000 Seats get sold);
-   1, 2, 3 and 5 are spent. `demo.sh sale` runs sa-phase-02's k6 harness from a copy that lifts its cap of
+6. A fresh Event for the live demo: `./demo.sh seed 7` (~25 s; the 1,000 buyers' accounts already exist, it
+   only creates the Event and waits until catalogue lists it). Every RUN can be used once (its 5,000 Seats get
+   sold); 1, 2, 3, 5, 11 and 12 are spent. Seed only the Event; the buyers log in by themselves at step 2,
+   because their tokens live 5 minutes. `demo.sh sale` runs sa-phase-02's k6 harness from a copy that lifts its cap of
    four hot-sale Events; the scenario is unchanged.
 
 ## Screen layout
@@ -48,7 +66,7 @@ application controller, and if it is on the killed node, syncing waits until the
 | --- | --- | --- | --- |
 | 0 | At the very start of the talk: merge a small, visible change to sa-phase-02 main (or have it merged), and leave `./demo.sh pipeline` running in a spare terminal | "I just merged a code change. I won't touch the cluster: watch it arrive by itself." | CI publishes in ~6.5 min, Image Updater commits within 1 min, Argo CD syncs within 2 min, then the rollout: live ~10-14 min after the merge, so show it at step 8 |
 | 1 | Show Argo CD's app tree | "Everything in this cluster comes from git. Three servers; every tier has a copy on another server: PostgreSQL 3 instances, Kafka 3 brokers, Redis under Sentinel, two of each service." | 11 apps Synced/Healthy |
-| 2 | `./demo.sh sale 7 50` | "A hot sale: 5,000 Seats, 50 buyers arriving per second, through the Waiting Room." | ~20 s of logins, then Requests and Orders rise on Grafana |
+| 2 | `./demo.sh sale 7 50` | "A hot sale: 5,000 Seats, 50 buyers arriving per second, through the Waiting Room." | ~20 s of logins, then Requests and Orders rise on Grafana. `./demo.sh sale-log 7` in a spare terminal follows k6 |
 | 3 | `./demo.sh scale-sales 3` | "A change, the GitOps way: I don't touch the cluster, I push to git. Argo CD applies it." | "Argo CD synced it" ~10 s after the push; a 3rd sales pod in the Argo CD tree. Do not wait for it to be ready (minutes on this disk): go on |
 | 4 | `./demo.sh kill-pg-primary` | "Now I kill the database primary." | prints the new primary after ~45 s; it is on another server |
 | 5 | `./demo.sh status \| sed -n 5p`, then `./demo.sh kill-node N` with N the new primary's node | "And now I pull the power on that whole server. Not a container: the VM." | watch: `k3s-N:DOWN` after ~16 s; sales 0/2 while there is no primary; new primary at ~55-70 s; sales back at ~65-85 s. If N also holds the virtual IP (`kubectl -n ticket get svc gateway-vip -o jsonpath='{.metadata.annotations.kube-vip\.io/vipHost}'`), requests time out for ~20 s until it moves |

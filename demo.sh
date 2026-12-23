@@ -4,7 +4,8 @@
 #
 #   ./demo.sh seed [RUN]            Customers and Admin (once), and the Gated Event "Loadtest Hot Sale RUN"
 #   ./demo.sh sale [RUN] [RATE]     log in 1,000 buyers, then the hot sale at RATE arrivals/s (default 50),
-#                                   in the background; follow it with: tail -f results/sale-RUN.log
+#                                   in the background, on the load VM when LOAD_FIP is set (see below)
+#   ./demo.sh sale-log [RUN]        follow the sale's k6 output; at its end it copies the results to results/
 #   ./demo.sh kill-pg-primary       SIGKILL the PostgreSQL primary pod; CloudNativePG promotes a standby
 #   ./demo.sh kill-sales            SIGKILL one sales pod; the gateway routes to the other
 #   ./demo.sh kill-node N           hard power-off of VM k3s-N (virsh destroy on the Nova host)
@@ -19,6 +20,9 @@
 #   ./demo.sh watch                 one status line a second: nodes, primaries, ready pods, a live request
 #   ./demo.sh status                nodes, PostgreSQL primary, pods
 #
+# With LOAD_FIP set (homelab.env), k6 runs on the load VM k6-load next to the cluster, as sa-phase-02's measured
+# runs did, and reaches the virtual IP inside k3s-net: only commands cross the laptop's link. Needed when the
+# laptop is on Tailscale (the school): ~465 requests/s over the internet would measure the link, not the cluster.
 # k6 reaches the gateway on its virtual IP (VIP_FIP in homelab.env), which moves off a dead node. kubectl still
 # talks to k3s-1: after killing k3s-1, use kubectl --server https://<another node's IP>:6443.
 set -euo pipefail
@@ -83,13 +87,38 @@ sale)
   sed -i 's/^export const HOT_SALE_EVENTS = 4;$/export const HOT_SALE_EVENTS = 99;/' "$k6dir/lib/seed.js"
   grep -q '^export const HOT_SALE_EVENTS = 99;$' "$k6dir/lib/seed.js" \
     || { echo "sale: lib/seed.js no longer has HOT_SALE_EVENTS = 4; update demo.sh" >&2; exit 1; }
-  # access tokens live 5 minutes (ADR 0006): take them right before the sale, and keep the sale under that
-  k6 run -q -e API=v2 -e BASE_URL="$BASE_URL" -e COUNT=1000 -e FIRST=4001 -e TOKENS_FILE="$PWD/$tokens" \
-    "$k6dir/tokens.js"
-  echo "$(stamp) hot sale $RUN at $RATE arrivals/s for up to 3 minutes; log: results/sale-$RUN.log"
-  nohup k6 run -e API=v2 -e BASE_URL="$BASE_URL" -e RATE="$RATE" -e RUN="$RUN" -e WAITING_ROOM=1 \
-    -e DURATION=3m -e TOKENS_FILE="$PWD/$tokens" -e RESULTS_DIR="$PWD/results/sale-$RUN" \
-    "$k6dir/hot-sale.js" >"results/sale-$RUN.log" 2>&1 &
+  if [[ -n ${LOAD_FIP:-} ]]; then
+    # the same two k6 steps on the load VM, against the virtual IP inside k3s-net
+    ssh "$SSH_USER@$LOAD_FIP" "rm -rf demo/k6 && mkdir -p demo/sale-$RUN"
+    scp -q -r "$k6dir" "$SSH_USER@$LOAD_FIP:demo/k6"
+    ssh "$SSH_USER@$LOAD_FIP" "cd demo && k6 run -q -e API=v2 -e BASE_URL=http://$VIP -e COUNT=1000 -e FIRST=4001 \
+      -e TOKENS_FILE=\$PWD/tokens-$RUN.json k6/tokens.js"
+    echo "$(stamp) hot sale $RUN at $RATE arrivals/s for up to 3 minutes, on k6-load; follow: ./demo.sh sale-log $RUN"
+    ssh "$SSH_USER@$LOAD_FIP" "cd demo && nohup k6 run -e API=v2 -e BASE_URL=http://$VIP -e RATE=$RATE -e RUN=$RUN \
+      -e WAITING_ROOM=1 -e DURATION=3m -e TOKENS_FILE=\$PWD/tokens-$RUN.json -e RESULTS_DIR=\$PWD/sale-$RUN \
+      k6/hot-sale.js >sale-$RUN.log 2>&1 </dev/null &"
+  else
+    # access tokens live 5 minutes (ADR 0006): take them right before the sale, and keep the sale under that
+    k6 run -q -e API=v2 -e BASE_URL="$BASE_URL" -e COUNT=1000 -e FIRST=4001 -e TOKENS_FILE="$PWD/$tokens" \
+      "$k6dir/tokens.js"
+    echo "$(stamp) hot sale $RUN at $RATE arrivals/s for up to 3 minutes; follow: ./demo.sh sale-log $RUN"
+    nohup k6 run -e API=v2 -e BASE_URL="$BASE_URL" -e RATE="$RATE" -e RUN="$RUN" -e WAITING_ROOM=1 \
+      -e DURATION=3m -e TOKENS_FILE="$PWD/$tokens" -e RESULTS_DIR="$PWD/results/sale-$RUN" \
+      "$k6dir/hot-sale.js" >"results/sale-$RUN.log" 2>&1 &
+  fi
+  ;;
+sale-log)
+  RUN=${1:-1}
+  if [[ -n ${LOAD_FIP:-} ]]; then
+    # follows until k6 exits, then copies its log and results here (Ctrl-C stops following, not the sale)
+    # [k]6: the pattern must not match this remote shell's own command line
+    ssh "$SSH_USER@$LOAD_FIP" "cd demo && pid=\$(pgrep -f '[k]6 run .*-e RUN=$RUN ' | head -n1);
+      if [ -n \"\$pid\" ]; then tail --pid=\$pid -n +1 -f sale-$RUN.log; else cat sale-$RUN.log; fi" || true
+    scp -q -r "$SSH_USER@$LOAD_FIP:demo/sale-$RUN.log" "$SSH_USER@$LOAD_FIP:demo/sale-$RUN" results/ \
+      && echo "$(stamp) copied to results/sale-$RUN.log and results/sale-$RUN/"
+  else
+    tail -n +1 -f "results/sale-$RUN.log"
+  fi
   ;;
 kill-pg-primary)
   p=$(primary)
