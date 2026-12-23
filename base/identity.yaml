@@ -34,9 +34,9 @@ spec:
       terminationGracePeriodSeconds: 45
       containers:
         - name: identity
-          image: localhost/ticket/identity:7c62f0b
-          # imported into every node's containerd (scripts/images.sh); there is no registry to pull from
-          imagePullPolicy: Never
+          # published by sa-phase-02's CI (job publish), public: no pull secret
+          image: ghcr.io/14m6d4/sa-phase-02/identity:61cf2496f583b031b617f0bece298c4d84921be4
+          imagePullPolicy: IfNotPresent
           ports:
             - {name: http, containerPort: 8080}
             - {name: management, containerPort: 8081}

@@ -22,8 +22,8 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001}
       containers:
         - name: payment-stub
-          image: localhost/ticket/payment-stub:7c62f0b
-          imagePullPolicy: Never
+          image: ghcr.io/14m6d4/sa-phase-02/payment-stub:61cf2496f583b031b617f0bece298c4d84921be4
+          imagePullPolicy: IfNotPresent
           ports:
             - {name: http, containerPort: 8080}
             - {name: management, containerPort: 8081}

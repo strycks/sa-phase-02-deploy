@@ -3,7 +3,9 @@
 # security context stay identical. Edit this script, not the generated files.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-TAG=${TAG:-7c62f0b}   # sa-phase-02 commit the images were built from
+# Full sa-phase-02 commit whose images CI published to GHCR. The demo overlay's images: list, which Image Updater
+# keeps at the newest build, overrides it: this tag is only the starting point.
+TAG=${TAG:-61cf2496f583b031b617f0bece298c4d84921be4}
 
 secret_env() { printf '            - name: %s\n              valueFrom: {secretKeyRef: {name: %s, key: password}}\n' "$1" "$2"; }
 env() { printf '            - {name: %s, value: "%s"}\n' "$1" "$2"; }
@@ -49,9 +51,9 @@ spec:
       terminationGracePeriodSeconds: 45
       containers:
         - name: $name
-          image: localhost/ticket/$name:$TAG
-          # imported into every node's containerd (scripts/images.sh); there is no registry to pull from
-          imagePullPolicy: Never
+          # published by sa-phase-02's CI (job publish), public: no pull secret
+          image: ghcr.io/14m6d4/sa-phase-02/$name:$TAG
+          imagePullPolicy: IfNotPresent
           ports:
             - {name: http, containerPort: 8080}
             - {name: management, containerPort: 8081}
