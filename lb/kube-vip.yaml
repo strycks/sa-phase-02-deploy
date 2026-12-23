@@ -1,0 +1,48 @@
+# kube-vip in ARP mode: one virtual IP (10.120.0.100) for the gateway, held by one node at a time and taken over
+# by another when that node dies. OpenStack lets every k3s port carry it (allowed-address-pairs on port k3s-vip)
+# and maps floating IP 10.10.30.131 to it, which the DNS name points at.
+#
+# Only Services of class kube-vip.io/kube-vip-class get an address here; k3s' ServiceLB keeps the others.
+# Leases of 20 s, renewed within 15 s (defaults 5 s and 3 s): the HDD has stalled the API for over 10 s, and a
+# lost lease drops the address, so the defaults would move it on every stall. A dead holder hands it over in ~20 s.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: kube-vip
+  namespace: kube-system
+  labels: {app: kube-vip}
+spec:
+  selector:
+    matchLabels: {app: kube-vip}
+  template:
+    metadata:
+      labels: {app: kube-vip}
+    spec:
+      serviceAccountName: kube-vip
+      hostNetwork: true
+      tolerations:
+        - {operator: Exists, effect: NoSchedule}
+        - {operator: Exists, effect: NoExecute}
+      containers:
+        - name: kube-vip
+          image: ghcr.io/kube-vip/kube-vip:v1.3.2
+          args: [manager]
+          env:
+            - {name: vip_arp, value: "true"}
+            - {name: vip_interface, value: ens3}
+            - {name: vip_cidr, value: "32"}
+            - {name: port, value: "6443"}
+            - {name: svc_enable, value: "true"}
+            - {name: lb_class_only, value: "true"}
+            - {name: vip_leaderelection, value: "true"}
+            - {name: svc_leasename, value: plndr-svcs-lock}
+            - {name: vip_leaseduration, value: "20"}
+            - {name: vip_renewdeadline, value: "15"}
+            - {name: vip_retryperiod, value: "3"}
+            - {name: prometheus_server, value: ":2112"}
+          securityContext:
+            capabilities:
+              add: [NET_ADMIN, NET_RAW]
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 128Mi}

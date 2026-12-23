@@ -1,0 +1,45 @@
+# Renders every kustomization Argo CD syncs and validates the result against the Kubernetes and CRD schemas,
+# so a broken manifest fails here instead of in the cluster. Also checks that generated files are up to date.
+name: validate
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  manifests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install kubeconform
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz \
+            | tar xz -C /usr/local/bin kubeconform
+
+      - name: Generated files are up to date
+        run: |
+          scripts/render-base.sh >/dev/null
+          git diff --exit-code -- base/
+
+      - name: Render and validate
+        run: |
+          validate() {
+            kubeconform -strict -summary -ignore-missing-schemas -schema-location default \
+              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+              "$@"
+          }
+          for dir in infra overlays/demo observability lb secrets; do
+            echo "== $dir"
+            kubectl kustomize "$dir" > "/tmp/${dir//\//-}.yaml"
+            validate "/tmp/${dir//\//-}.yaml"
+          done
+          echo "== apps"
+          validate apps/
+
+      - name: Shell scripts parse
+        run: for f in demo.sh scripts/*.sh; do bash -n "$f"; done

@@ -1,0 +1,129 @@
+# Prometheus and Grafana for the demo's dashboards (observability/). Kept small: no Alertmanager, no alert
+# rules, 12 hours in memory. Grafana: http://grafana.strycks.dpdns.org (base/gateway/tools.conf)
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  project: default
+  source:
+    repoURL: https://prometheus-community.github.io/helm-charts
+    chart: kube-prometheus-stack
+    targetRevision: 96.3.0
+    helm:
+      valuesObject:
+        alertmanager: {enabled: false}
+        # no alerts; only the one recording rule CloudNativePG's dashboard reads for its CPU panels
+        # (node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate)
+        defaultRules:
+          create: true
+          rules:
+            alertmanager: false
+            etcd: false
+            configReloaders: false
+            general: false
+            k8sContainerCpuUsageSecondsTotal: true
+            k8sContainerMemoryCache: false
+            k8sContainerMemoryRss: false
+            k8sContainerMemorySwap: false
+            k8sContainerResource: false
+            k8sContainerMemoryWorkingSetBytes: false
+            k8sPodOwner: false
+            kubeApiserverAvailability: false
+            kubeApiserverBurnrate: false
+            kubeApiserverHistogram: false
+            kubeApiserverSlos: false
+            kubeControllerManager: false
+            kubelet: false
+            kubeProxy: false
+            kubePrometheusGeneral: false
+            kubePrometheusNodeRecording: false
+            kubernetesApps: false
+            kubernetesResources: false
+            kubernetesStorage: false
+            kubernetesSystem: false
+            kubeSchedulerAlerting: false
+            kubeSchedulerRecording: false
+            kubeStateMetrics: false
+            network: false
+            node: false
+            nodeExporterAlerting: false
+            nodeExporterRecording: false
+            prometheus: false
+            prometheusOperator: false
+            windows: false
+        # k3s runs these inside the k3s process, not as scrapeable pods
+        kubeEtcd: {enabled: false}
+        kubeControllerManager: {enabled: false}
+        kubeScheduler: {enabled: false}
+        kubeProxy: {enabled: false}
+        # k3s serves every component's metrics on each endpoint, so the kubelet's /metrics repeats the API server's
+        # and etcd's histograms. Scraped twice at 5 s that was 327,000 series, which filled the 1 GiB in-memory TSDB
+        # and stopped every scrape ("no space left on device", 2026-12-23; every dashboard went blank). No
+        # dashboard reads them: skip the API server, and keep only the kubelet's own metrics from its endpoint.
+        kubeApiServer: {enabled: false}
+        kubelet:
+          serviceMonitor:
+            metricRelabelings:
+              - sourceLabels: [__name__]
+                action: keep
+                regex: (kubelet|volume_manager|prober|process)_.*
+        # the operator's validating webhook is set up by Helm hook Jobs that Argo CD re-runs on every sync
+        prometheusOperator:
+          admissionWebhooks: {enabled: false}
+          tls: {enabled: false}
+        prometheus:
+          prometheusSpec:
+            scrapeInterval: 5s
+            evaluationInterval: 15s
+            # the TSDB in memory: on the HDD its writes and WAL fsyncs added to the stalls the demo suffers from
+            retention: 12h
+            retentionSize: 700MB
+            storageSpec:
+              emptyDir: {medium: Memory, sizeLimit: 1Gi}
+            # A compaction preallocates its chunk file, 512 MB by default, for a block of ~60 MB: that did not fit
+            # next to the WAL, so compactions failed and nothing was ever freed (2026-12-23)
+            additionalArgs:
+              - name: storage.tsdb.max-block-chunk-segment-size
+                value: 32MB
+            # pick up every PodMonitor and ServiceMonitor, not only the chart's own
+            podMonitorSelectorNilUsesHelmValues: false
+            serviceMonitorSelectorNilUsesHelmValues: false
+            ruleSelectorNilUsesHelmValues: false
+            resources:
+              # the in-memory TSDB is charged to the pod
+              requests: {cpu: 200m, memory: 1536Mi}
+              limits: {memory: 3Gi}
+        grafana:
+          admin:
+            existingSecret: grafana-admin
+          grafana.ini:
+            paths: {data: /var/lib/grafana-mem}
+            # its own name through the gateway (base/gateway/tools.conf): links and redirects use it
+            server: {root_url: http://grafana.strycks.dpdns.org}
+            auth.anonymous: {enabled: true, org_role: Viewer}
+            dashboards: {default_home_dashboard_path: /tmp/dashboards/failover.json}
+          # Grafana's SQLite in memory: its first start runs hundreds of migrations, each an fsync, which take
+          # longer than the liveness probe allows on the HDD. Nothing in it needs to survive: dashboards come
+          # from ConfigMaps, the datasource from the chart.
+          extraVolumes:
+            - name: sqlite-mem
+              emptyDir: {medium: Memory, sizeLimit: 256Mi}
+          extraVolumeMounts:
+            - name: sqlite-mem
+              mountPath: /var/lib/grafana-mem
+          sidecar:
+            dashboards:
+              searchNamespace: ALL
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]

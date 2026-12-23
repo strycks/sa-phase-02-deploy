@@ -1,0 +1,45 @@
+# What Prometheus scrapes in this namespace. The services' job label is their app label, as the jobs of
+# sa-phase-02's deploy/observability/prometheus.yml, so the Hot sale dashboard's queries work unchanged.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: services
+spec:
+  jobLabel: app
+  selector:
+    matchExpressions:
+      - {key: app, operator: In, values: [sales, identity, catalogue, waiting-room, payment-stub]}
+  podMetricsEndpoints:
+    - port: management
+      path: /actuator/prometheus
+      interval: 5s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: ticket-db
+spec:
+  selector:
+    matchLabels: {cnpg.io/cluster: ticket-db}
+  podMetricsEndpoints:
+    - port: metrics
+      interval: 5s
+---
+# Lock counts by mode, as postgres_exporter's pg_locks_count in the Compose topology: cnpg_pg_locks_count
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ticket-db-queries
+  labels:
+    cnpg.io/reload: ""
+data:
+  queries: |
+    pg_locks:
+      query: |
+        SELECT d.datname, l.mode, count(*) AS count
+        FROM pg_locks l JOIN pg_database d ON d.oid = l.database
+        GROUP BY d.datname, l.mode
+      metrics:
+        - datname: {usage: LABEL, description: database}
+        - mode: {usage: LABEL, description: lock mode}
+        - count: {usage: GAUGE, description: locks held or awaited}

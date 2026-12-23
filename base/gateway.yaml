@@ -1,0 +1,57 @@
+# Nginx on every node (DaemonSet) behind k3s' ServiceLB on port 80: any node's address reaches the API, and
+# losing a node leaves two gateways, which removes the single gateway of the Compose topology.
+# externalTrafficPolicy Local keeps the client's address, which the per-IP rate limits need.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: gateway
+  labels: {app: gateway}
+spec:
+  selector:
+    matchLabels: {app: gateway}
+  template:
+    metadata:
+      labels: {app: gateway}
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.29-alpine-otel
+          ports: [{name: http, containerPort: 8080}]
+          volumeMounts:
+            - {name: conf, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true}
+            - {name: conf, mountPath: /etc/nginx/tracing.conf, subPath: tracing.conf, readOnly: true}
+            - {name: conf, mountPath: /etc/nginx/tools.conf, subPath: tools.conf, readOnly: true}
+          readinessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 2
+          resources:
+            requests: {cpu: 100m, memory: 64Mi}
+            limits: {memory: 256Mi}
+      volumes:
+        - name: conf
+          configMap: {name: gateway}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  selector: {app: gateway}
+  ports: [{name: http, port: 80, targetPort: http}]
+---
+# The same gateways on one address that survives a node: kube-vip announces 10.120.0.100 from one node and moves
+# it when that node dies (lb/kube-vip.yaml). The DNS name and k6 use this; Service "gateway" stays on every node's IP.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway-vip
+  annotations:
+    kube-vip.io/loadbalancerIPs: "10.120.0.100"
+spec:
+  type: LoadBalancer
+  loadBalancerClass: kube-vip.io/kube-vip-class
+  externalTrafficPolicy: Local
+  selector: {app: gateway}
+  ports: [{name: http, port: 80, targetPort: http}]

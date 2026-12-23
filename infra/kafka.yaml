@@ -1,0 +1,61 @@
+# Kafka under Strimzi: 3 nodes, each broker and controller (KRaft), one per k3s node. As in sa-phase-02's HA
+# overlay (ADR 0007): replication factor 3 and min.insync.replicas 2, so with acks=all (sales' producer) a write
+# survives the loss of any one node, and the controllers keep a quorum of 2 of 3.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaNodePool
+metadata:
+  name: dual
+  labels:
+    strimzi.io/cluster: events
+spec:
+  replicas: 3
+  roles: [controller, broker]
+  storage:
+    type: persistent-claim
+    class: local-path
+    size: 5Gi
+    deleteClaim: true
+  jvmOptions:
+    -Xms: 512m
+    -Xmx: 768m
+  resources:
+    requests: {cpu: 250m, memory: 1Gi}
+    limits: {memory: 1536Mi}
+  template:
+    pod:
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels: {strimzi.io/pool-name: dual}
+              topologyKey: kubernetes.io/hostname
+---
+apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: events
+spec:
+  kafka:
+    # every KRaft vote is written durably first; with fdatasync p99 at 388 ms on this HDD, the defaults
+    # (1 s election timeout) livelocked the controllers in endless elections (epoch 1,098, 2026-12-16)
+    livenessProbe: {initialDelaySeconds: 60, timeoutSeconds: 10, periodSeconds: 10, failureThreshold: 6}
+    readinessProbe: {initialDelaySeconds: 30, timeoutSeconds: 10, periodSeconds: 10, failureThreshold: 6}
+    listeners:
+      - name: plain
+        port: 9092
+        type: internal
+        tls: false
+    config:
+      auto.create.topics.enable: false
+      # an Event snapshot is guarded at 12 MiB by sales; room for the record batch overhead
+      message.max.bytes: 16777216
+      replica.fetch.max.bytes: 16777216
+      offsets.topic.replication.factor: 3
+      transaction.state.log.replication.factor: 3
+      transaction.state.log.min.isr: 2
+      default.replication.factor: 3
+      min.insync.replicas: 2
+      group.initial.rebalance.delay.ms: 0
+      controller.quorum.election.timeout.ms: 10000
+      controller.quorum.election.backoff.max.ms: 5000
+      controller.quorum.fetch.timeout.ms: 20000

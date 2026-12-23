@@ -1,0 +1,47 @@
+# Stand-in payment provider, reached by sales only. Latency and failure rate are set per demo in the overlay.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payment-stub
+  labels: {app: payment-stub}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: payment-stub}
+  template:
+    metadata:
+      labels: {app: payment-stub}
+    spec:
+      # replaced 60 s after their node is NotReady (16 s, k3s/10-failover.yaml), not the default 300 s. Routing and
+      # failover already react at the NotReady mark; eviction only reschedules, and a shorter wait evicted a
+      # whole node when k3s restarted under disk stalls (2026-12-16)
+      tolerations:
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 60}
+      enableServiceLinks: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001}
+      containers:
+        - name: payment-stub
+          image: ghcr.io/14m6d4/sa-phase-02/payment-stub:61cf2496f583b031b617f0bece298c4d84921be4
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: management, containerPort: 8081}
+          env:
+            - {name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70"}
+            - {name: STUB_LATENCY, value: "100ms"}
+            - {name: STUB_FAILURE_RATE, value: "0"}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 2
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: payment-stub
+spec:
+  selector: {app: payment-stub}
+  ports: [{name: http, port: 8080}]

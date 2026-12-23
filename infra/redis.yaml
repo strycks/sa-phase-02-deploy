@@ -1,0 +1,148 @@
+# Redis under Sentinel: 3 Redis pods (one primary, two replicas) and 3 Sentinels, one of each per node, so losing
+# any node leaves a primary or a replica Sentinel can promote (quorum 2 of 3). As in sa-phase-02's HA overlay
+# (ADR 0007), the data is ephemeral (login rate-limit counters, Waiting Room lines): no persistence.
+#
+# Every Redis and Sentinel asks the Sentinels for the current primary when it starts, and starts from redis-0
+# only when none answers, so a pod restarted after a failover follows the new primary instead of splitting.
+# Pod names stay in DNS while not ready (publishNotReadyAddresses), so Sentinel never waits on a lookup of a
+# missing name: the failure that made the Compose overlay pin fixed IP addresses (sa-phase-02 7353d1d).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: redis-scripts
+data:
+  find-primary.sh: |
+    # prints the current primary's host as the Sentinels know it, or redis-0's when none answers
+    DOMAIN=ticket.svc.cluster.local
+    for i in 0 1 2; do
+      addr=$(timeout 2 redis-cli -h "redis-sentinel-$i.redis-sentinel.$DOMAIN" -p 26379 \
+        sentinel get-master-addr-by-name ticket 2>/dev/null | head -n1)
+      if [ -n "$addr" ]; then echo "$addr"; exit 0; fi
+    done
+    echo "redis-0.redis.$DOMAIN"
+  redis.sh: |
+    set -e
+    me="$(hostname).redis.ticket.svc.cluster.local"
+    primary=$(sh /scripts/find-primary.sh)
+    set -- --save "" --appendonly no --replica-announce-ip "$me" --protected-mode no
+    if [ "$primary" != "$me" ]; then
+      echo "starting as a replica of $primary"
+      set -- "$@" --replicaof "$primary" 6379
+    else
+      echo "starting as the primary"
+    fi
+    exec redis-server "$@"
+  sentinel.sh: |
+    set -e
+    me="$(hostname).redis-sentinel.ticket.svc.cluster.local"
+    primary=$(sh /scripts/find-primary.sh)
+    echo "monitoring $primary"
+    # Sentinel rewrites its config: start from a fresh file in the pod's own directory
+    cat > /data/sentinel.conf <<EOF
+    port 26379
+    sentinel resolve-hostnames yes
+    sentinel announce-hostnames yes
+    sentinel announce-ip $me
+    sentinel monitor ticket $primary 6379 2
+    sentinel down-after-milliseconds ticket 5000
+    sentinel failover-timeout ticket 15000
+    sentinel parallel-syncs ticket 1
+    EOF
+    exec redis-server /data/sentinel.conf --sentinel
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: {app: redis}
+  ports: [{name: redis, port: 6379}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis
+spec:
+  serviceName: redis
+  replicas: 3
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {app: redis}
+  template:
+    metadata:
+      labels: {app: redis}
+    spec:
+      enableServiceLinks: false
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector: {matchLabels: {app: redis}}
+              topologyKey: kubernetes.io/hostname
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          command: [sh, /scripts/redis.sh]
+          ports: [{name: redis, containerPort: 6379}]
+          readinessProbe:
+            exec: {command: [redis-cli, ping]}
+            periodSeconds: 3
+          volumeMounts:
+            - {name: scripts, mountPath: /scripts}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 512Mi}
+      volumes:
+        - name: scripts
+          configMap: {name: redis-scripts}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-sentinel
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: {app: redis-sentinel}
+  ports: [{name: sentinel, port: 26379}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis-sentinel
+spec:
+  serviceName: redis-sentinel
+  replicas: 3
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {app: redis-sentinel}
+  template:
+    metadata:
+      labels: {app: redis-sentinel}
+    spec:
+      enableServiceLinks: false
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector: {matchLabels: {app: redis-sentinel}}
+              topologyKey: kubernetes.io/hostname
+      containers:
+        - name: sentinel
+          image: redis:7-alpine
+          command: [sh, /scripts/sentinel.sh]
+          ports: [{name: sentinel, containerPort: 26379}]
+          readinessProbe:
+            exec: {command: [redis-cli, -p, "26379", ping]}
+            periodSeconds: 3
+          volumeMounts:
+            - {name: scripts, mountPath: /scripts}
+            - {name: data, mountPath: /data}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 128Mi}
+      volumes:
+        - name: scripts
+          configMap: {name: redis-scripts}
+        - name: data
+          emptyDir: {}

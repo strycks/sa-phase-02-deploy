@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ticketing architecture in detail</title>
+<meta name="claude:search" content="A detailed architecture explainer for an event ticketing backend built as microservices: one diagram of the services, gateway and data stores, and one of the same system deployed on a three-node Kubernetes cluster synced from git. It walks through a hot-sale purchase step by step, a server failure second by second, and compares the two deployments in tables. Also called a system design document or deployment diagram.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1726);--ink:light-dark(#10223a,#e8eef5);--soft:light-dark(#4a5a70,#9fb0c4);--sky:#4fb3e8;--skyband:light-dark(#4fb3e8,#123a57);--bandink:light-dark(#10223a,#e8eef5);--or:#ff7a1a;--line:light-dark(#d7e2ec,#24364b);--svc:light-dark(#e3f3fc,#163650);--store:light-dark(#ffffff,#0f2236);--plat:light-dark(#eef1f4,#1b2838);--pg:light-dark(#fff0e4,#3a2414)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Outfit,Inter,sans-serif;line-height:1.05;margin:0}
+h1{font-size:clamp(32px,5vw,52px);max-width:22ch}
+h2{font-size:clamp(26px,3.4vw,38px);margin-bottom:12px}
+h3{font-size:20px;margin:28px 0 10px}
+p{max-width:70ch;margin:0 0 12px}
+.band{padding-block:clamp(28px,4vw,64px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+.top{background:var(--skyband);color:var(--bandink)}
+.top p{font-size:17px}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:24px;margin-top:28px;border-top:2px solid currentColor;padding-top:18px}
+.figs b{display:block;font:700 clamp(30px,4vw,44px)/1 Outfit,sans-serif}
+.figs span{font-size:14px}
+.links{display:flex;gap:18px;flex-wrap:wrap;margin-top:24px;font-weight:600}
+a{color:inherit;text-underline-offset:3px}
+.scroll{overflow-x:auto}
+figure{margin:20px 0 8px}
+figure svg{display:block;width:100%;min-width:860px;height:auto;color:var(--ink)}
+figcaption{font-size:14px;color:var(--soft);max-width:80ch;margin-top:8px}
+.alt{background:light-dark(#f4f9fd,#0e1d31)}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 4px}
+th,td{text-align:left;vertical-align:top;padding:9px 12px 9px 0;border-bottom:1px solid var(--line)}
+th{font-family:Outfit,sans-serif;font-weight:600;font-size:15px}
+td:first-child{font-weight:600;white-space:nowrap}
+.steps{list-style:none;padding:0;margin:8px 0;display:grid;gap:10px;counter-reset:s}
+.steps li{display:grid;grid-template-columns:2.2em minmax(0,1fr);gap:10px;align-items:start}
+.steps li::before{counter-increment:s;content:counter(s);font:700 15px/2em Outfit,sans-serif;text-align:center;border-radius:50%;background:var(--sky);color:#10223a;width:2em;height:2em}
+.steps li.hot::before{background:var(--or)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:clamp(20px,4vw,48px)}
+.tl{margin:14px 0 6px}
+.tl .row{display:grid;grid-template-columns:minmax(120px,15em) minmax(0,1fr) 3.2em;gap:12px;align-items:center;margin:7px 0;font-size:14px}
+.tl .track{position:relative;height:22px;background:var(--plat);border-radius:4px}
+.tl .bar{position:absolute;top:0;bottom:0;background:var(--sky);border-radius:4px}
+.tl .bar.hot{background:var(--or)}
+.tl .t{font-variant-numeric:tabular-nums;text-align:right;font-weight:600}
+.axis{display:flex;justify-content:space-between;font-size:13px;color:var(--soft);margin-left:calc(min(15em,40%) + 12px);margin-right:calc(3.2em + 12px)}
+.note{border-left:4px solid var(--or);padding:4px 0 4px 14px;margin:14px 0;max-width:70ch}
+ul.lim{padding-left:20px;max-width:75ch}ul.lim li{margin:6px 0}
+code{font-size:.92em;overflow-wrap:anywhere}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:600}.stack td:empty{display:none}.tl .row{grid-template-columns:minmax(0,1fr) 3.2em}.tl .row .lab{grid-column:1/-1}.axis{margin-left:0}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band top">
+<div class="wrap">
+<h1>One database decides every Seat; three servers keep it deciding</h1>
+<p style="margin-top:18px">The event ticketing backend of phase 2, in two layers. <b>The system</b>: an Nginx gateway and five Spring services, where every claim on a Seat is one conditional SQL statement in PostgreSQL and sales' changes reach the read side through Kafka. <b>The deployment</b>: the same images on three k3s servers in the homelab, synced by Argo CD from git, with every store copied onto another server so that a whole server can be powered off in the middle of a hot sale.</p>
+<div class="figs">
+<div><b>0</b><span>Seats sold twice, after a pod kill and a server kill in one sale (rehearsal, 2026-12-16)</span></div>
+<div><b>16 s</b><span>to call a powered-off server dead (default 40 s)</span></div>
+<div><b>83 s</b><span>from power-off to sales serving again</span></div>
+<div><b>3</b><span>copies of PostgreSQL, Kafka and Redis, one per server</span></div>
+</div>
+<nav class="links scroll"><a href="#system">The system</a><a href="#purchase">A purchase</a><a href="#deploy">The deployment</a><a href="#failure">A server dies</a><a href="#compare">Compose vs k3s</a><a href="#limits">Limits</a></nav>
+</div>
+</header>
+
+<section class="band" id="system">
+<div class="wrap">
+<h2>The system: writes in one place, reads fed from it</h2>
+<p>Services are split by the quality attribute that drives each (ADR 0002). Every write that contends for a Seat stays inside sales and one database, so no saga or distributed lock decides who owns a Seat (ADR 0003). catalogue serves the hot read path from its own projections, which Kafka feeds from sales' outbox (ADR 0004).</p>
+<div class="scroll">
+<figure>
+<svg viewBox="0 0 1000 620" role="img" aria-label="Request path from the client through the Nginx gateway to identity, waiting-room, sales and catalogue; identity and waiting-room use Redis; sales calls payment-stub, claims Seats in PostgreSQL and publishes its outbox to Kafka, which feeds catalogue's projections in PostgreSQL.">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<g font-family="Inter,sans-serif" fill="currentColor">
+<rect x="380" y="10" width="240" height="44" rx="22" fill="var(--plat)" stroke="currentColor"/>
+<text x="500" y="37" text-anchor="middle" font-size="13" font-weight="600">Customer or Admin</text>
+<line x1="500" y1="54" x2="500" y2="82" stroke="currentColor" marker-end="url(#ah)"/>
+<rect x="160" y="84" width="680" height="64" rx="8" fill="var(--svc)" stroke="currentColor"/>
+<text x="500" y="108" text-anchor="middle" font-size="14" font-weight="700">gateway · Nginx</text>
+<text x="500" y="130" text-anchor="middle" font-size="11.5">routes by path · per-IP limit_req · gzip · 1 s micro-cache and ETag on the Seat Map · drops a client's X-Customer-Id</text>
+
+<g stroke="currentColor" marker-end="url(#ah)"><line x1="140" y1="148" x2="140" y2="198"/><line x1="380" y1="148" x2="380" y2="198"/><line x1="620" y1="148" x2="620" y2="198"/><line x1="860" y1="148" x2="860" y2="198"/></g>
+<g font-size="11"><text x="146" y="178">/auth</text><text x="386" y="178">/events/{id}/waiting-room</text><text x="626" y="178">/orders /tickets /admin</text><text x="866" y="178">GET /events</text></g>
+
+<g stroke="currentColor"><rect x="60" y="200" width="160" height="90" rx="8" fill="var(--svc)"/><rect x="300" y="200" width="160" height="90" rx="8" fill="var(--svc)"/><rect x="540" y="200" width="160" height="90" rx="8" fill="var(--svc)"/><rect x="780" y="200" width="160" height="90" rx="8" fill="var(--svc)"/></g>
+<g font-size="13" font-weight="700" text-anchor="middle"><text x="140" y="226">identity</text><text x="380" y="226">waiting-room</text><text x="620" y="226">sales</text><text x="860" y="226">catalogue</text></g>
+<g font-size="11" text-anchor="middle">
+<text x="140" y="250">register, login, refresh</text><text x="140" y="268">RS256 tokens, 5 min</text>
+<text x="380" y="250">a line per Gated Event</text><text x="380" y="268">Admissions at 50/s</text>
+<text x="620" y="250">every write: Events,</text><text x="620" y="268">Seats, Orders, Tickets</text>
+<text x="860" y="250">read side: Event list,</text><text x="860" y="268">search, Seat Map</text></g>
+
+<rect x="150" y="340" width="200" height="70" rx="8" fill="var(--store)" stroke="currentColor" stroke-width="1.5"/>
+<text x="250" y="364" text-anchor="middle" font-size="13" font-weight="700">Redis</text>
+<text x="250" y="383" text-anchor="middle" font-size="11">login failure counters,</text><text x="250" y="399" text-anchor="middle" font-size="11">Waiting Room lines</text>
+<rect x="370" y="340" width="150" height="70" rx="8" fill="var(--svc)" stroke="currentColor"/>
+<text x="445" y="364" text-anchor="middle" font-size="13" font-weight="700">payment-stub</text>
+<text x="445" y="383" text-anchor="middle" font-size="11">charge and void,</text><text x="445" y="399" text-anchor="middle" font-size="11">set latency, failures</text>
+<rect x="650" y="340" width="180" height="70" rx="8" fill="var(--store)" stroke="currentColor" stroke-width="1.5"/>
+<text x="740" y="364" text-anchor="middle" font-size="13" font-weight="700">Kafka</text>
+<text x="740" y="383" text-anchor="middle" font-size="11">ticket.sales.events.v1</text><text x="740" y="399" text-anchor="middle" font-size="11">6 partitions, key Event id</text>
+
+<g stroke="currentColor" fill="none" marker-end="url(#ah)">
+<line x1="180" y1="290" x2="180" y2="338"/><line x1="320" y1="290" x2="320" y2="338"/>
+<polyline points="550,290 550,375 522,375"/>
+<line x1="680" y1="290" x2="680" y2="338"/>
+<polyline points="830,375 870,375 870,292"/>
+<line x1="100" y1="290" x2="100" y2="468"/><line x1="610" y1="290" x2="610" y2="468"/><line x1="920" y1="290" x2="920" y2="468"/>
+</g>
+<g font-size="11"><text x="186" y="320">rate limit</text><text x="326" y="320">line</text><text x="556" y="320">charge</text><text x="686" y="320">outbox relay</text><text x="876" y="330">feeds</text>
+<text x="106" y="448">own schema</text><text x="616" y="448">claims Seats: conditional SQL</text><text x="914" y="448" text-anchor="end">projections</text></g>
+
+<rect x="40" y="470" width="920" height="140" rx="10" fill="var(--pg)" stroke="var(--or)" stroke-width="2.5"/>
+<text x="60" y="496" font-size="14" font-weight="700">PostgreSQL 18 · the one place that decides who owns a Seat · one schema and login role per service</text>
+<g stroke="var(--or)" fill="var(--bg)"><rect x="60" y="512" width="200" height="82" rx="6"/><rect x="460" y="512" width="300" height="82" rx="6"/><rect x="790" y="512" width="150" height="82" rx="6"/></g>
+<g font-size="12" font-weight="700"><text x="74" y="534">identity</text><text x="474" y="534">sales</text><text x="804" y="534">catalogue</text></g>
+<g font-size="11"><text x="74" y="554">customers,</text><text x="74" y="572">refresh token families</text>
+<text x="474" y="554">events, seats with claim columns,</text><text x="474" y="572">orders, tickets, outbox</text><text x="474" y="588">FOR UPDATE SKIP LOCKED · lock_timeout 200 ms</text>
+<text x="804" y="554">projections of</text><text x="804" y="572">Events, Seats, Orders</text></g>
+</g>
+</svg>
+<figcaption>The gateway routes each path to one service. Blue-outlined boxes hold state that can be thrown away (Redis) or replayed (Kafka); the orange PostgreSQL holds the truth. waiting-room also reads sales' topic, to learn which Events are Gated (arrow left out). sales and waiting-room check access tokens locally against identity's public keys (JWKS), and sales checks Admission tokens against waiting-room's.</figcaption>
+</figure>
+</div>
+
+<h3>What each part owns</h3>
+<table class="stack">
+<thead><tr><th>Part</th><th>Owns</th><th>Talks to</th><th>The decision behind it</th></tr></thead>
+<tbody>
+<tr><td>gateway</td><td>Routing, gzip, 1 s micro-cache and ETag for the Seat Map, per-IP limits on register (10/min) and Waiting Room joins (1/s)</td><td>The four services, resolving each instance by DNS</td><td>Gateway Routing and Offloading; retries only GETs to catalogue</td></tr>
+<tr><td>identity</td><td>Customers, BCrypt passwords, RS256 access tokens (5 min), refresh token families with reuse detection</td><td>PostgreSQL (identity schema), Redis (failed-login counters)</td><td>BCrypt in its own process, a bulkhead away from sales (ADR 0006)</td></tr>
+<tr><td>sales</td><td>Every write: Events, Seats, Orders, Payments, Tickets; the outbox</td><td>PostgreSQL, payment-stub (circuit breaker), Kafka (outbox relay)</td><td>PostgreSQL decides Seat ownership with conditional updates and a 200 ms lock_timeout (ADR 0003)</td></tr>
+<tr><td>catalogue</td><td>Event list, search and the Seat Map, from projections</td><td>Kafka (consumer, one per partition), PostgreSQL (catalogue schema)</td><td>CQRS: the Seat Map may lag a little, never decides (ADR 0004)</td></tr>
+<tr><td>waiting-room</td><td>The line of each Gated Event, Admission tokens at a fixed pace (50/s)</td><td>Redis, Kafka (which Events are Gated)</td><td>Queue-Based Load Leveling; fails closed (503) while Redis is down</td></tr>
+<tr><td>payment-stub</td><td>A stand-in payment provider with set latency and failure rate</td><td>Called by sales only</td><td>Lets the evaluation inject provider faults (ADR 0005)</td></tr>
+</tbody></table>
+</div>
+</section>
+
+<section class="band alt" id="purchase">
+<div class="wrap grid2">
+<div>
+<h2>A hot-sale purchase, step by step</h2>
+<ol class="steps">
+<li><span><b>Join the line.</b> <code>POST /events/{id}/waiting-room</code>: waiting-room puts the Customer in the Event's line in Redis (one place per client address).</span></li>
+<li><span><b>Wait for Admission.</b> The client polls as <code>Retry-After</code> says; waiting-room admits 50 a second and signs an Admission token.</span></li>
+<li class="hot"><span><b>Claim the Seats.</b> <code>POST /orders</code> with the token: sales claims every Seat in one transaction (claim columns, <code>FOR UPDATE SKIP LOCKED</code>), writes the Pending Order and an outbox row in the same commit, or answers 409 at once.</span></li>
+<li><span><b>Pay within the Hold.</b> <code>POST /orders/{id}/pay</code>: sales charges payment-stub; Paid makes one Ticket per Seat. A charge whose Order missed its Grace is voided in the background.</span></li>
+<li><span><b>The read side catches up.</b> The outbox relay publishes the change to Kafka (key = Event id, one lane per Event); catalogue applies it, keeping the last version per Seat, and the Seat Map shows the Seat sold.</span></li>
+</ol>
+</div>
+<div>
+<h2>Why no Seat is sold twice</h2>
+<p>A Seat's owner is decided by one conditional statement on its row, in one database: two buyers racing for it cannot both win, and the loser learns in milliseconds instead of waiting. A partial unique index allows one valid Ticket per Seat as the last line.</p>
+<p>Everything else may be stale or slow without harm: the Seat Map can lag the claim, a payment reply can be lost, an Admission can expire. The integrity invariants (<code>sql/invariants-v2.sql</code>) check exactly these rules after a run: the race suite and the high-availability fault runs on Compose found 0 violations, and so did every rehearsal on the cluster.</p>
+<div class="note">Phase 1 read, checked in Java and saved, with no lock: its races I1 to I5 broke these rules in 100 of 100 rounds. Phase 2: 0 violations in 100 of 100 rounds, for each of I1 to I13.</div>
+</div>
+</div>
+</section>
+
+<section class="band" id="deploy">
+<div class="wrap">
+<h2>The deployment: every tier on three servers, every change through git</h2>
+<p>Three OpenStack VMs on one homelab server, each a k3s server node: control plane, an etcd member and workloads. Argo CD applies the repository <code>sa-phase-02-deploy</code>; nothing in the cluster is changed by hand, except the Secrets that never enter git.</p>
+<div class="scroll">
+<figure>
+<svg viewBox="0 0 1000 700" role="img" aria-label="A laptop sends k6 load and kubectl to k3s-1; GitHub feeds Argo CD inside the cluster. On one physical server, three k3s VMs each run a gateway, a k3s server with an etcd member, one PostgreSQL instance, a Kafka broker and controller, Redis with Sentinel, and some of the Spring service pods; all three share one RAID1 of hard disks.">
+<defs><marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<g font-family="Inter,sans-serif" fill="currentColor">
+<rect x="40" y="10" width="320" height="64" rx="8" fill="var(--plat)" stroke="currentColor"/>
+<text x="56" y="34" font-size="13" font-weight="700">Laptop</text>
+<text x="56" y="54" font-size="11">k6 · kubectl · demo.sh · images built with Podman,</text><text x="56" y="68" font-size="11">copied to each node (no registry)</text>
+<rect x="620" y="10" width="340" height="64" rx="8" fill="var(--plat)" stroke="currentColor"/>
+<text x="636" y="34" font-size="13" font-weight="700">GitHub · sa-phase-02-deploy</text>
+<text x="636" y="54" font-size="11">manifests, Helm values, dashboards</text><text x="636" y="68" font-size="11">CI renders and validates every push</text>
+
+<rect x="20" y="104" width="960" height="586" rx="12" fill="none" stroke="currentColor" stroke-dasharray="6 5"/>
+<text x="230" y="126" font-size="13" font-weight="700">hl-server · DL380 Gen9 · OpenStack Kolla (Nova, libvirt)</text>
+
+<rect x="520" y="140" width="440" height="56" rx="8" fill="var(--plat)" stroke="currentColor"/>
+<text x="536" y="163" font-size="13" font-weight="700">Argo CD · app of apps, 7 Applications</text>
+<text x="536" y="182" font-size="11">operators (Helm) → infra → services → dashboards, auto-sync, self-heal</text>
+<g stroke="currentColor" fill="none" marker-end="url(#ah2)">
+<line x1="790" y1="74" x2="790" y2="138"/>
+<line x1="740" y1="196" x2="740" y2="236"/>
+<line x1="185" y1="74" x2="185" y2="262"/>
+</g>
+<g font-size="11"><text x="796" y="94">pulls, read-only deploy key</text><text x="746" y="222">applies</text><text x="191" y="160">k6 → port 80</text><text x="191" y="176">kubectl → 6443</text></g>
+
+<g id="vm">
+<rect x="40" y="238" width="290" height="320" rx="10" fill="none" stroke="currentColor"/>
+</g>
+<rect x="355" y="238" width="290" height="320" rx="10" fill="none" stroke="currentColor"/>
+<rect x="670" y="238" width="290" height="320" rx="10" fill="none" stroke="currentColor"/>
+<g font-size="13" font-weight="700"><text x="56" y="258">k3s-1</text><text x="371" y="258">k3s-2</text><text x="686" y="258">k3s-3</text></g>
+<g font-size="11" fill="var(--soft)"><text x="314" y="258" text-anchor="end">6 vCPU · 10 GB · 40 GB</text><text x="629" y="258" text-anchor="end">6 vCPU · 10 GB · 40 GB</text><text x="944" y="258" text-anchor="end">6 vCPU · 10 GB · 40 GB</text></g>
+</g>
+<g font-family="Inter,sans-serif" fill="currentColor" id="rows"></g>
+<g font-family="Inter,sans-serif" fill="currentColor">
+<rect x="40" y="574" width="920" height="46" rx="8" fill="var(--plat)" stroke="currentColor"/>
+<text x="56" y="594" font-size="12" font-weight="700">Platform pods, wherever they fit</text>
+<text x="56" y="611" font-size="11">Prometheus · Grafana · Jaeger · CloudNativePG operators ×2 on different nodes · Strimzi operator · Argo CD controller · CoreDNS</text>
+<rect x="40" y="630" width="920" height="46" rx="8" fill="var(--ink)" stroke="currentColor"/>
+<text x="56" y="650" font-size="12" font-weight="700" fill="var(--bg)">One mdadm RAID1 of hard disks under all three VMs</text>
+<text x="56" y="667" font-size="11" fill="var(--bg)">fdatasync p99 388 ms (fio): survives losing a server, not the machine; sets most of the timings on this page</text>
+</g>
+</svg>
+<figcaption>Each server runs one copy of every stateful tier and one gateway; the Spring pods (two of each service) are spread so that each service has an instance on two different servers. ServiceLB publishes the gateways on port 80 of every node, keeping the client's address for the rate limits. One PostgreSQL instance is primary, the other two stream from it, one of them synchronously.</figcaption>
+</figure>
+</div>
+
+<h3>How each tier survives a server</h3>
+<table class="stack">
+<thead><tr><th>Tier</th><th>Copies</th><th>When its server dies</th><th>Rehearsed</th></tr></thead>
+<tbody>
+<tr><td>PostgreSQL</td><td>3 instances (CloudNativePG), one per node; one synchronous standby (<code>ANY 1</code>, not strict)</td><td>The operator promotes the most advanced standby; services follow the <code>ticket-db-rw</code> Service</td><td>Primary pod kill: new primary in 38-47 s. Its server killed: promoted at 72 s</td></tr>
+<tr><td>Kafka</td><td>3 nodes, each broker and KRaft controller; replication factor 3, min.insync.replicas 2</td><td>Partitions led there move to an in-sync replica; writes need 2 of 3</td><td>Broker killed with its server: the sale went on</td></tr>
+<tr><td>Redis</td><td>3 Redis (1 primary) and 3 Sentinels, quorum 2</td><td>Sentinel promotes a replica; clients ask Sentinel for the primary</td><td>Failed over by itself during a node's restart, unnoticed</td></tr>
+<tr><td>Services</td><td>2 of each, spread over nodes; gateway on every node</td><td>The dead pods leave the endpoints at 16 s; the others carry on; replacements after 60 s more</td><td>sales back at 83 s, once PostgreSQL had a primary</td></tr>
+<tr><td>Control plane</td><td>3 k3s servers, embedded etcd (2 of 3 for quorum)</td><td>The others keep the API, scheduler and controllers</td><td>API stalled for seconds while etcd chose a leader, then answered</td></tr>
+<tr><td>Failover itself</td><td>2 CloudNativePG operators, on different nodes, one leader</td><td>The other takes the lease</td><td>With one, killing its node delayed failover to 6 min</td></tr>
+</tbody></table>
+
+<h3>A change, the GitOps way</h3>
+<ol class="steps">
+<li><span><b>Commit and push</b> to <code>sa-phase-02-deploy</code>, for example a replica count in <code>overlays/demo</code> (<code>./demo.sh scale-sales 3</code>).</span></li>
+<li><span><b>CI validates</b>: every kustomization renders and passes kubeconform; generated manifests must be up to date.</span></li>
+<li><span><b>Argo CD syncs</b> the Application within 10 s of a refresh (3 min without one) and keeps it as git says, undoing hand edits.</span></li>
+<li><span><b>Kubernetes rolls it out</b>: a new pod starts, passes its readiness probe and only then takes traffic; a stopping pod waits 15 s so the gateway stops sending to it first.</span></li>
+</ol>
+</div>
+</section>
+
+<section class="band alt" id="failure">
+<div class="wrap">
+<h2>A server dies mid-sale: 83 seconds, second by second</h2>
+<p>The full rehearsal of 2026-12-16 (RUN 3): during one 3-minute hot sale at 50 arrivals per second, the PostgreSQL primary pod was killed, and then the server its new primary had moved to was powered off with <code>virsh destroy</code>.</p>
+<div class="tl" id="tl"></div>
+<p style="margin-top:18px">Outcome of the run: 2.04% of 113,243 requests failed, 48 buyers paid, and the 11 integrity invariants found <b>0 violations</b>. Without a primary, sales and identity report not ready on purpose (fail fast), so the gateway answers 503 at once instead of hanging.</p>
+</div>
+</section>
+
+<section class="band" id="compare">
+<div class="wrap">
+<h2>Compose and k3s: same images, different failure domains</h2>
+<p>The measured phase 2 results all come from the Compose topology; the cluster adds survival of a whole server and changes through git, and costs speed on this disk.</p>
+<table class="stack">
+<thead><tr><th>Aspect</th><th>Docker Compose (sa-phase-02)</th><th>k3s + Argo CD (sa-phase-02-deploy)</th></tr></thead>
+<tbody>
+<tr><td>What it is for</td><td>Every measured result: Ceilings, races, faults, hot sale</td><td>The live demo of failover; no phase 2 number comes from it</td></tr>
+<tr><td>Machines</td><td>One VM (sut), each container pinned to its own CPUs</td><td>Three VMs, 6 vCPU each, on the same physical server</td></tr>
+<tr><td>PostgreSQL</td><td>One; Patroni with 3 nodes and etcd in the opt-in HA overlay</td><td>CloudNativePG, 3 instances, one synchronous standby</td></tr>
+<tr><td>Kafka, Redis</td><td>One each; 3 nodes and Sentinel in the HA overlay</td><td>3 Kafka nodes; Redis with 3 Sentinels</td></tr>
+<tr><td>Gateway</td><td>One Nginx, a single point of failure</td><td>One per node behind ServiceLB; k6 still targets one node's address</td></tr>
+<tr><td>Changes</td><td><code>docker compose up</code> by hand</td><td>git push; Argo CD applies and self-heals</td></tr>
+<tr><td>Signing keys</td><td>Created by the first instance in a shared volume</td><td>Generated once into Secrets, mounted read-only by every pod</td></tr>
+<tr><td>Observability</td><td>Prometheus, Grafana, Jaeger on the load VM</td><td>The same in the cluster; Grafana opens on a Failover dashboard</td></tr>
+</tbody></table>
+</div>
+</section>
+
+<section class="band alt" id="limits">
+<div class="wrap grid2">
+<div>
+<h2>Settings sized for the disk</h2>
+<p>Each one is in the repository beside the incident that set it.</p>
+<ul class="lim">
+<li><b>etcd with <code>unsafe-no-fsync</code></b> and longer heartbeat and election times: with fsync on, etcd would elect leaders without end. Demo-only; a hard-killed server rejoins with a fresh etcd member.</li>
+<li><b>Dead server at 16 s, eviction 60 s later</b>: a 10 s eviction removed a whole node's pods when k3s restarted during a disk stall.</li>
+<li><b>Leader leases of 30 s</b>: a controller that missed its 10 s renewal ended the whole k3s process.</li>
+<li><b>KRaft election timeout 10 s</b>: at 1 s, the Kafka controllers voted in a loop for minutes.</li>
+<li><b>Journal, Prometheus and Grafana in memory</b>: they were among the largest writers to the shared disk.</li>
+</ul>
+</div>
+<div>
+<h2>What it does not show</h2>
+<ul class="lim">
+<li><b>One physical machine</b>: three servers in software, one in hardware.</li>
+<li><b>Speed</b>: failover takes about 70 s and only 50 to 140 buyers pay in 3 minutes; the slow disk, not the design, sets both.</li>
+<li><b>Zero-downtime deploys</b>: a rolling deploy under load failed 6.5% of requests, mostly database commits past sales' 3 s socket timeout while new JVMs loaded the disk.</li>
+<li><b>Planned switchover</b>: without a WAL archive, a switchover waited for WAL only the old primary had; the demo moves the primary by killing it instead.</li>
+<li><b>One entry address</b>: a virtual IP in front of the three gateways is the next step.</li>
+</ul>
+</div>
+</div>
+</section>
+
+<script>
+{
+const VM = [[40,'ticket-db-1'],[355,'ticket-db-2'],[670,'ticket-db-3']];
+const rows = [
+  ['gateway · Nginx (DaemonSet)','var(--svc)','currentColor'],
+  ['k3s server · API, etcd member','var(--plat)','currentColor'],
+  ['PostgreSQL instance · NAME','var(--pg)','var(--or)'],
+  ['Kafka broker + KRaft controller','var(--store)','currentColor'],
+  ['Redis + Sentinel','var(--store)','currentColor'],
+  ['Spring service pods, spread','var(--svc)','currentColor']
+];
+const g = document.getElementById('rows');
+const ns = 'http://www.w3.org/2000/svg';
+for (const [x, db] of VM) {
+  rows.forEach(([label, fill, stroke], i) => {
+    const y = 272 + i * 46;
+    const r = document.createElementNS(ns, 'rect');
+    Object.entries({x: x + 15, y, width: 260, height: 36, rx: 6, fill, stroke, 'stroke-width': stroke === 'var(--or)' ? 2 : 1}).forEach(([k, v]) => r.setAttribute(k, v));
+    const t = document.createElementNS(ns, 'text');
+    Object.entries({x: x + 29, y: y + 23, 'font-size': 12}).forEach(([k, v]) => t.setAttribute(k, v));
+    t.textContent = label.replace('NAME', db);
+    g.append(r, t);
+  });
+}
+const steps = [
+  ['Server powered off, until marked NotReady', 0, 16, false],
+  ['CloudNativePG decides to fail over', 16, 36, false],
+  ['Standby stops replicating, starts promoting', 36, 61, false],
+  ['Promotion on the HDD', 61, 72, true],
+  ['sales reconnects and turns ready', 72, 83, false]
+];
+const max = 83;
+document.getElementById('tl').innerHTML = steps.map(([lab, a, b, hot]) =>
+  `<div class="row"><span class="lab">${lab}</span><div class="track"><div class="bar${hot ? ' hot' : ''}" style="left:${a / max * 100}%;width:${(b - a) / max * 100}%"></div></div><span class="t">${b} s</span></div>`
+).join('');
+}
+</script>
+</body>
+</html>
