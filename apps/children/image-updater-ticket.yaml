@@ -1,0 +1,30 @@
+# Which images Image Updater keeps current, and where it writes. The tags are full commit SHAs of sa-phase-02
+# main (CI never pushes anything else but "latest", which the regexp leaves out), so the newest build is the
+# newest merged commit.
+apiVersion: argocd-image-updater.argoproj.io/v1alpha1
+kind: ImageUpdater
+metadata:
+  name: ticket
+  namespace: argocd
+  annotations:
+    # the CRD arrives with the image-updater app
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  writeBackConfig:
+    # its own write deploy key (secrets/argocd-image-updater-git.yaml); Argo CD's key stays read-only
+    method: git:secret:image-updater-git
+    gitConfig:
+      # kustomize edit set image in the app's own path, overlays/demo, on the branch the app tracks
+      writeBackTarget: kustomization
+  commonUpdateSettings:
+    updateStrategy: newest-build
+    allowTags: "regexp:^[0-9a-f]{40}$"
+    platforms: [linux/amd64]
+  applicationRefs:
+    - namePattern: ticket
+      images:
+        - {alias: sales, imageName: ghcr.io/14m6d4/sa-phase-02/sales}
+        - {alias: identity, imageName: ghcr.io/14m6d4/sa-phase-02/identity}
+        - {alias: catalogue, imageName: ghcr.io/14m6d4/sa-phase-02/catalogue}
+        - {alias: waiting-room, imageName: ghcr.io/14m6d4/sa-phase-02/waiting-room}
+        - {alias: payment-stub, imageName: ghcr.io/14m6d4/sa-phase-02/payment-stub}

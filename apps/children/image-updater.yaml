@@ -1,0 +1,40 @@
+# Argo CD Image Updater: watches the service images sa-phase-02's CI publishes to GHCR, and when a newer build of
+# main appears, commits its tag to overlays/demo/kustomization.yaml on the branch Argo CD tracks. Argo CD then
+# rolls it out like any other change: code reaches the cluster through git, with no step by hand.
+# What to watch: image-updater-ticket.yaml.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: image-updater
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  project: default
+  source:
+    repoURL: https://argoproj.github.io/argo-helm
+    chart: argocd-image-updater
+    targetRevision: 1.5.4
+    helm:
+      valuesObject:
+        config:
+          git.user: argocd-image-updater
+          git.email: argocd-image-updater@k3s-demo.invalid
+          git.commit-message-template: |
+            chore(images): roll out the newest sa-phase-02 build
+
+            Argo CD Image Updater found a newer build of sa-phase-02 main on GHCR.
+            {{ range .AppChanges -}}
+            - {{ .Image }}: {{ .OldTag }} -> {{ .NewTag }}
+            {{ end -}}
+        # check GHCR every minute instead of 2: a merged commit is live a minute sooner in the demo
+        extraArgs: [--interval, 1m]
+        resources:
+          requests: {cpu: 20m, memory: 64Mi}
+          limits: {memory: 256Mi}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [ServerSideApply=true]
