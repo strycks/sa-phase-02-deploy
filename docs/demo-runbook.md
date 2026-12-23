@@ -55,6 +55,30 @@ sale` runs k6 there.
    because their tokens live 5 minutes. `demo.sh sale` runs sa-phase-02's k6 harness from a copy that lifts its cap of
    four hot-sale Events; the scenario is unchanged.
 
+## The three demos, with evidence
+
+`./demo.sh timeline` prints one timestamped line per change (nodes, virtual IP, primary, sales, a real request, Argo
+CD), counts the seconds since the kill, ends with a summary and keeps everything in `results/timeline-*.log`. Keep it
+running in its own terminal from the first demo to the last.
+
+**Set the stage, at least 30 minutes before.** `./demo.sh stage` shows what runs on which node. Kill a node that holds
+none of the tools (k3s-3 on 2026-12-23) and never k3s-1: kubectl talks to it. The story needs the virtual IP and the
+PostgreSQL primary on that node:
+
+1. `./demo.sh kill-pg-primary`, wait for 3 ready instances, `./demo.sh stage`; repeat until the primary is on it. Which
+   standby wins is CloudNativePG's choice.
+2. `./demo.sh move-vip 3` last (~20 s a move; clients see ~3 s of timeouts, 2026-12-23).
+
+| # | Demo | Do | Show |
+| --- | --- | --- | --- |
+| A | GitOps | `./demo.sh scale-sales 3`, Argo CD open on `ticket`. Ctrl-C once it says synced | the timeline's `Argo CD: ticket Synced at commit ...`, the same commit on GitHub, the third pod |
+| B | Hot sale and traces | `./demo.sh seed 7` beforehand; `./demo.sh sale 7 50`; a minute in, `./demo.sh traces` | a placed Order (201) and a refused one (409), each with its trace id: open the link in Jaeger |
+| C | Node kill | ~70 s into the sale, `./demo.sh kill-node 3`; talk over the timeline | NotReady, virtual IP, promotion, first sales pod, then the summary |
+| B again | A failed request | once sales is back, `./demo.sh traces` | an Order that got a 5xx: with no sales pod ready the trace ends at the gateway |
+| End | Proof | about 2 minutes after the sale, `./demo.sh check 7` | 11 invariants, all 0 |
+
+Jaeger keeps traces in memory and drops the oldest: run `traces` within a few minutes of the sale.
+
 ## Screen layout
 
 | Where | What |
@@ -73,7 +97,7 @@ application controller, and if it is on the killed node, syncing waits until the
 
 | # | Do | Say | Expect |
 | --- | --- | --- | --- |
-| 0 | At the very start of the talk: merge a small, visible change to sa-phase-02 main (or have it merged), and leave `./demo.sh pipeline` running in a spare terminal | "I just merged a code change. I won't touch the cluster: watch it arrive by itself." | CI publishes in ~6.5 min, Image Updater commits within 1 min, Argo CD syncs within 2 min, then the rollout: live ~10-14 min after the merge, so show it at step 8 |
+| 0 | At the very start of the talk: merge a small, visible change to sa-phase-02 main (or have it merged), and leave `./demo.sh pipeline` running in a spare terminal | "I just merged a code change. I won't touch the cluster: watch it arrive by itself." | CI publishes in ~6.5 min, Image Updater commits within 1 min, Argo CD syncs within 3 min, then the rollout: allow 20 min from the merge (11 min from the commit to the last pod, 2026-12-23). It must be over before the sale |
 | 1 | Show Argo CD's app tree | "Everything in this cluster comes from git. Three servers; every tier has a copy on another server: PostgreSQL 3 instances, Kafka 3 brokers, Redis under Sentinel, two of each service." | 11 apps Synced/Healthy |
 | 2 | `./demo.sh sale 7 50` | "A hot sale: 5,000 Seats, 50 buyers arriving per second, through the Waiting Room." | ~20 s of logins, then Requests and Orders rise on Grafana. `./demo.sh sale-log 7` in a spare terminal follows k6 |
 | 3 | `./demo.sh scale-sales 3` | "A change, the GitOps way: I don't touch the cluster, I push to git. Argo CD applies it." | "Argo CD synced it" ~10 s after the push; a 3rd sales pod in the Argo CD tree. Do not wait for it to be ready (minutes on this disk): go on |
@@ -150,8 +174,9 @@ from the primary with `./demo.sh reclone-pg N` (~2.5 min). It happened after one
 - *How does code get into the cluster?* sa-phase-02's CI publishes each main commit's images to GHCR, tagged
   with the full commit SHA. Argo CD Image Updater (in the cluster) sees the newer build and commits the tag
   to this repo's `overlays/demo/kustomization.yaml` with its own write deploy key; Argo CD syncs that commit.
-  The app repo knows nothing about the cluster, and every running version is a commit here: `git revert` is
-  the rollback.
+  The app repo knows nothing about the cluster, and every running version is a commit here. To roll back code,
+  revert it in sa-phase-02, so CI publishes a new build: reverting the tag here does not last, because Image Updater
+  commits the newest build again. For settings, `git revert` here is the rollback.
 - *Where are the passwords and keys?* In git, encrypted: `secrets/` holds SealedSecrets that only the Sealed
   Secrets controller's private key can open. The key itself is backed up off the cluster
   (`scripts/sealing-key.sh`). The one Secret outside git is Argo CD's read key for this repo, since Argo CD
