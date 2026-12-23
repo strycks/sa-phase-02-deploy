@@ -1,5 +1,5 @@
-# Prometheus and Grafana for the demo's dashboards (observability/). Kept small: no Alertmanager, no default
-# alert rules, 12 hours in memory. Grafana: http://grafana.strycks.dpdns.org (base/gateway/tools.conf)
+# Prometheus and Grafana for the demo's dashboards (observability/). Kept small: no Alertmanager, no alert
+# rules, 12 hours in memory. Grafana: http://grafana.strycks.dpdns.org (base/gateway/tools.conf)
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -16,7 +16,45 @@ spec:
     helm:
       valuesObject:
         alertmanager: {enabled: false}
-        defaultRules: {create: false}
+        # no alerts; only the one recording rule CloudNativePG's dashboard reads for its CPU panels
+        # (node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate)
+        defaultRules:
+          create: true
+          rules:
+            alertmanager: false
+            etcd: false
+            configReloaders: false
+            general: false
+            k8sContainerCpuUsageSecondsTotal: true
+            k8sContainerMemoryCache: false
+            k8sContainerMemoryRss: false
+            k8sContainerMemorySwap: false
+            k8sContainerResource: false
+            k8sContainerMemoryWorkingSetBytes: false
+            k8sPodOwner: false
+            kubeApiserverAvailability: false
+            kubeApiserverBurnrate: false
+            kubeApiserverHistogram: false
+            kubeApiserverSlos: false
+            kubeControllerManager: false
+            kubelet: false
+            kubeProxy: false
+            kubePrometheusGeneral: false
+            kubePrometheusNodeRecording: false
+            kubernetesApps: false
+            kubernetesResources: false
+            kubernetesStorage: false
+            kubernetesSystem: false
+            kubeSchedulerAlerting: false
+            kubeSchedulerRecording: false
+            kubeStateMetrics: false
+            network: false
+            node: false
+            nodeExporterAlerting: false
+            nodeExporterRecording: false
+            prometheus: false
+            prometheusOperator: false
+            windows: false
         # k3s runs these inside the k3s process, not as scrapeable pods
         kubeEtcd: {enabled: false}
         kubeControllerManager: {enabled: false}
