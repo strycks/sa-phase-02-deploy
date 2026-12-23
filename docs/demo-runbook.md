@@ -36,6 +36,10 @@ sale` runs k6 there.
    - `kubectl -n argocd get imageupdater ticket`: `READY True`, and `./demo.sh pipeline` shows the same short SHA
      for main, Image Updater and the running sales pods.
    - `kubectl -n ticket get cluster ticket-db`: 3 ready instances. If one stays not ready, see below.
+   - Prometheus still compacts: `prometheus_tsdb_compactions_failed_total` and `prometheus_tsdb_wal_writes_failed_total`
+     are both 0 at http://prometheus.strycks.dpdns.org. If not, its memory disk is filling up and Grafana goes blank:
+     `kubectl -n monitoring delete pod prometheus-monitoring-kube-prometheus-prometheus-0` starts it empty, good for
+     about 5 hours.
 3. The DNS name (Cloudflare, DNS only) points at 10.10.30.131: `curl http://<name>/api/v1/events` must answer
    200 from the LAN and from a Tailscale device.
 4. Browser tabs, no port-forwards (they go through the gateway's virtual IP, so they survive a node kill too):
@@ -47,7 +51,7 @@ sale` runs k6 there.
    Then bring the killed node back (After the demo) before the presentation.
 6. A fresh Event for the live demo: `./demo.sh seed 7` (~25 s; the 1,000 buyers' accounts already exist, it
    only creates the Event and waits until catalogue lists it). Every RUN can be used once (its 5,000 Seats get
-   sold); 1, 2, 3, 5, 11 and 12 are spent. Seed only the Event; the buyers log in by themselves at step 2,
+   sold); 1, 2, 3, 5, 11, 12 and 13 are spent. Seed only the Event; the buyers log in by themselves at step 2,
    because their tokens live 5 minutes. `demo.sh sale` runs sa-phase-02's k6 harness from a copy that lifts its cap of
    four hot-sale Events; the scenario is unchanged.
 
