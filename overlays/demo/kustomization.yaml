@@ -35,12 +35,12 @@ patches:
               demo/rollout: "1"
 images:
   - name: ghcr.io/14m6d4/sa-phase-02/sales
-    newTag: c46c696ba2164c339db4eeb644595db11085bc99
+    newTag: 86f9377920e571efaf169ea6cc9563ed7e79ac4a
   - name: ghcr.io/14m6d4/sa-phase-02/identity
-    newTag: c46c696ba2164c339db4eeb644595db11085bc99
+    newTag: 86f9377920e571efaf169ea6cc9563ed7e79ac4a
   - name: ghcr.io/14m6d4/sa-phase-02/catalogue
-    newTag: c46c696ba2164c339db4eeb644595db11085bc99
+    newTag: 86f9377920e571efaf169ea6cc9563ed7e79ac4a
   - name: ghcr.io/14m6d4/sa-phase-02/waiting-room
-    newTag: c46c696ba2164c339db4eeb644595db11085bc99
+    newTag: 86f9377920e571efaf169ea6cc9563ed7e79ac4a
   - name: ghcr.io/14m6d4/sa-phase-02/payment-stub
-    newTag: c46c696ba2164c339db4eeb644595db11085bc99
+    newTag: 86f9377920e571efaf169ea6cc9563ed7e79ac4a
