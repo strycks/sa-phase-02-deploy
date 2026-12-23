@@ -1,5 +1,5 @@
 # Prometheus and Grafana for the demo's dashboards (observability/). Kept small: no Alertmanager, no default
-# alert rules, 2 days in memory. Grafana: kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80
+# alert rules, 12 hours in memory. Grafana: http://grafana.strycks.dpdns.org (base/gateway/tools.conf)
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -22,6 +22,17 @@ spec:
         kubeControllerManager: {enabled: false}
         kubeScheduler: {enabled: false}
         kubeProxy: {enabled: false}
+        # k3s serves every component's metrics on each endpoint, so the kubelet's /metrics repeats the API server's
+        # and etcd's histograms. Scraped twice at 5 s that was 327,000 series, which filled the 1 GiB in-memory TSDB
+        # and stopped every scrape ("no space left on device", 2026-12-23; every dashboard went blank). No
+        # dashboard reads them: skip the API server, and keep only the kubelet's own metrics from its endpoint.
+        kubeApiServer: {enabled: false}
+        kubelet:
+          serviceMonitor:
+            metricRelabelings:
+              - sourceLabels: [__name__]
+                action: keep
+                regex: (kubelet|volume_manager|prober|process)_.*
         # the operator's validating webhook is set up by Helm hook Jobs that Argo CD re-runs on every sync
         prometheusOperator:
           admissionWebhooks: {enabled: false}
