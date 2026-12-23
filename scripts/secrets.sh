@@ -1,16 +1,50 @@
 #!/usr/bin/env bash
-# Creates the Secrets of namespace ticket that must not live in git: database passwords, the SQL that creates
-# each service's role and schema, and the two RS256 signing keys. Idempotent: an existing Secret is kept, so
-# re-running never rotates a password or a key under running pods.
+# Writes the cluster's Secrets as SealedSecrets into secrets/, encrypted to the cluster's Sealed Secrets key, for
+# Argo CD to sync (app "secrets"): database passwords, the SQL that creates each service's role and schema, the
+# two RS256 signing keys, Grafana's admin, and the deploy key Image Updater pushes with. Plain values only pass
+# through pipes, never the disk.
+#
+# Idempotent and never rotates: a sealed file that exists is kept; a Secret already in the cluster (created by
+# the old version of this script) is sealed with its live values; only a missing one is generated.
 #
 #   KUBECONFIG=~/.kube/k3s-demo.yaml scripts/secrets.sh
+#
+# Needs kubeseal and gh, and the controller running (app "sealed-secrets"). Commit secrets/ afterwards.
 set -euo pipefail
+cd "$(dirname "$0")/.."
+OUT=secrets
+REPO=strycks/sa-phase-02-deploy
+mkdir -p "$OUT"
+CERT=$(mktemp)
+trap 'rm -f "$CERT"' EXIT
+kubeseal --fetch-cert >"$CERT"
 
-NS=ticket
-kubectl get namespace "$NS" >/dev/null 2>&1 || kubectl create namespace "$NS"
-
-exists() { kubectl -n "$NS" get secret "$1" >/dev/null 2>&1; }
+file() { echo "$OUT/$1-$2.yaml"; }
+sealed() { [ -f "$(file "$1" "$2")" ]; }
+live() { kubectl -n "$1" get secret "$2" >/dev/null 2>&1; }
 password() { openssl rand -hex 24; }
+
+# seal NS NAME: a Secret manifest on stdin -> secrets/NS-NAME.yaml
+seal() {
+  kubeseal --cert "$CERT" --format yaml >"$(file "$1" "$2")"
+}
+
+# seal_live NS NAME: seal an existing Secret's data as it is, and let the controller take it over
+seal_live() {
+  kubectl -n "$1" get secret "$2" -o json \
+    | jq '{apiVersion, kind, type, data, metadata: {name: .metadata.name, namespace: .metadata.namespace}}' \
+    | seal "$1" "$2"
+  # without this the controller refuses to overwrite a Secret it did not create
+  kubectl -n "$1" annotate secret "$2" sealedsecrets.bitnami.com/managed=true --overwrite >/dev/null
+  echo "sealed  $1/$2 (live values)"
+}
+
+# generic NS NAME --from-literal=... : a new Secret
+generic() {
+  local ns=$1 name=$2; shift 2
+  kubectl -n "$ns" create secret generic "$name" "$@" --dry-run=client -o yaml | seal "$ns" "$name"
+  echo "sealed  $ns/$name (new)"
+}
 
 # An RSA private key as a JWK Set: what identity and waiting-room read from their key file.
 jwks() {
@@ -33,48 +67,62 @@ key = {"kty": "RSA", "use": "sig", "alg": "RS256", "kid": str(uuid.uuid4()),
 print(json.dumps({"keys": [key]}))'
 }
 
-declare -A PW
-for svc in sales identity catalogue; do
-  if exists "db-$svc"; then
-    PW[$svc]=$(kubectl -n "$NS" get secret "db-$svc" -o jsonpath='{.data.password}' | base64 -d)
-    echo "kept    db-$svc"
-  else
-    PW[$svc]=$(password)
-    kubectl -n "$NS" create secret generic "db-$svc" --from-literal=password="${PW[$svc]}" >/dev/null
-    echo "created db-$svc"
-  fi
-done
-
-# Same roles and schemas as deploy/postgres/init.sql in sa-phase-02, run once by CloudNativePG at bootstrap.
-if exists ticket-db-init; then
-  echo "kept    ticket-db-init"
-else
+# The database group: the init SQL holds the three passwords, so the four are kept, migrated or made together.
+DB=(db-sales db-identity db-catalogue ticket-db-init)
+count() { local n=0 s; for s in "${DB[@]}"; do if "$1" ticket "$s"; then n=$((n + 1)); fi; done; echo $n; }
+if [ "$(count sealed)" = 4 ]; then
+  echo "kept    ticket/db-* and ticket/ticket-db-init"
+elif [ "$(count live)" = 4 ]; then
+  for s in "${DB[@]}"; do sealed ticket "$s" || seal_live ticket "$s"; done
+elif [ "$(count sealed)" = 0 ] && [ "$(count live)" = 0 ]; then
   sql=""
   for svc in sales identity catalogue; do
-    sql+="CREATE ROLE $svc LOGIN PASSWORD '${PW[$svc]}';"$'\n'
+    pw=$(password)
+    generic ticket "db-$svc" --from-literal=password="$pw"
+    sql+="CREATE ROLE $svc LOGIN PASSWORD '$pw';"$'\n'
     sql+="CREATE SCHEMA $svc AUTHORIZATION $svc;"$'\n'
     # CloudNativePG revokes CONNECT on the app database from PUBLIC, which the postgres image does not
     sql+="GRANT CONNECT ON DATABASE ticket TO $svc;"$'\n'
   done
-  kubectl -n "$NS" create secret generic ticket-db-init --from-literal=init.sql="$sql" >/dev/null
-  echo "created ticket-db-init"
+  generic ticket ticket-db-init --from-literal=init.sql="$sql"
+else
+  echo "the database Secrets are partly sealed or partly in the cluster: fix by hand (they must match)" >&2
+  exit 1
 fi
 
-for svc in identity waiting-room; do
-  if exists "$svc-signing"; then
-    echo "kept    $svc-signing"
-  else
-    kubectl -n "$NS" create secret generic "$svc-signing" --from-literal=jwks.json="$(jwks)" >/dev/null
-    echo "created $svc-signing"
+# keep, migrate or make one Secret: one NS NAME -- generator arguments
+one() {
+  local ns=$1 name=$2; shift 3
+  if sealed "$ns" "$name"; then echo "kept    $ns/$name"
+  elif live "$ns" "$name"; then seal_live "$ns" "$name"
+  else generic "$ns" "$name" "$@"
   fi
+}
+
+for svc in identity waiting-room; do
+  jwk=""
+  sealed ticket "$svc-signing" || live ticket "$svc-signing" || jwk=$(jwks)
+  one ticket "$svc-signing" -- --from-literal=jwks.json="$jwk"
 done
 
 # Grafana's admin; viewers need no login (apps/children/monitoring.yaml)
-kubectl get namespace monitoring >/dev/null 2>&1 || kubectl create namespace monitoring
-if kubectl -n monitoring get secret grafana-admin >/dev/null 2>&1; then
-  echo "kept    grafana-admin"
+one monitoring grafana-admin -- --from-literal=admin-user=admin --from-literal=admin-password="$(password)"
+
+# Image Updater's write access to this repository: a deploy key of its own, so Argo CD's stays read-only.
+# insecure=false checks github.com against Argo CD's known hosts.
+if sealed argocd image-updater-git; then
+  echo "kept    argocd/image-updater-git"
 else
-  kubectl -n monitoring create secret generic grafana-admin \
-    --from-literal=admin-user=admin --from-literal=admin-password="$(password)" >/dev/null
-  echo "created grafana-admin"
+  dir=$(mktemp -d)
+  ssh-keygen -q -t ed25519 -N "" -C "argocd-image-updater@k3s-demo" -f "$dir/key"
+  gh repo deploy-key add "$dir/key.pub" -R "$REPO" --allow-write --title "argocd-image-updater (k3s-demo)" >/dev/null
+  generic argocd image-updater-git --from-file=sshPrivateKey="$dir/key" --from-literal=insecure=false
+  rm -rf "$dir"
+  echo "        its public half is now a write deploy key of $REPO"
 fi
+
+{
+  echo "# GENERATED by scripts/secrets.sh. Do not edit."
+  echo "resources:"
+  for f in "$OUT"/*-*.yaml; do echo "  - $(basename "$f")"; done
+} >"$OUT/kustomization.yaml"
