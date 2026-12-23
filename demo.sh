@@ -18,6 +18,11 @@
 #   ./demo.sh scale-sales N         commit and push sales' replica count; Argo CD rolls it out (GitOps)
 #   ./demo.sh pipeline              follow a code change: sa-phase-02 main -> CI -> GHCR -> Image Updater -> rollout
 #   ./demo.sh watch                 one status line a second: nodes, primaries, ready pods, a live request
+#   ./demo.sh timeline              record every change with its time: nodes, virtual IP, primary, sales, Argo CD; seconds
+#                                   since the kill and a summary after kill-node; kept in results/timeline-*.log
+#   ./demo.sh traces [SINCE]        trace ids of a placed, a refused and a failed order, from the gateways' logs (default 5m)
+#   ./demo.sh stage                 what runs on which node, and which node is safe to kill
+#   ./demo.sh move-vip N            move the virtual IP to k3s-N (its holder's kube-vip pod restarts until it lands there)
 #   ./demo.sh status                nodes, PostgreSQL primary, pods
 #
 # With LOAD_FIP set (homelab.env), k6 runs on the load VM k6-load next to the cluster, as sa-phase-02's measured
@@ -122,6 +127,7 @@ sale-log)
   ;;
 kill-pg-primary)
   p=$(primary)
+  echo "$(date +%s.%N) PostgreSQL primary $p killed" >results/.mark
   echo "$(stamp) killing PostgreSQL primary $p on $($K get pod "$p" -o jsonpath='{.spec.nodeName}')"
   $K delete pod "$p" --grace-period=0 --force 2>/dev/null
   until [[ "$(primary)" != "$p" ]]; do sleep 1; done
@@ -137,6 +143,7 @@ kill-node|start-node)
   inst=$(openstack_on_host "openstack server show k3s-$n -f value -c OS-EXT-SRV-ATTR:instance_name")
   if [[ $cmd == kill-node ]]; then
     echo "$(stamp) powering off k3s-$n ($inst) the hard way"
+    echo "$(date +%s.%N) k3s-$n powered off" >results/.mark
     ssh "$NOVA_HOST" "sudo docker exec nova_libvirt virsh destroy $inst"
   else
     # a hard reboot works whether Nova has noticed the power-off yet (ACTIVE) or not (SHUTOFF)
@@ -268,6 +275,57 @@ watch)
       2>/dev/null | python3 scripts/watch.py "$probe" "$redis"
     sleep 1
   done
+  ;;
+timeline)
+  exec python3 scripts/timeline.py "$BASE_URL" "results/timeline-$(date +%Y%m%d-%H%M%S).log" results/.mark \
+    "$FIP_1" "$FIP_2" "$FIP_3"
+  ;;
+traces)
+  # each gateway's log on its own, with a limit: the log of a pod on a dead node never answers
+  for p in $($K get pods -l app=gateway -o name); do
+    timeout 20 $K logs "$p" --since="${1:-5m}" 2>/dev/null || true
+  done | python3 scripts/traces.py "${JAEGER_URL:-http://jaeger.strycks.dpdns.org}"
+  ;;
+stage)
+  kubectl get pods -A -o json | python3 -c '
+import json, sys
+holder, primary = sys.argv[1:3]
+tools = {"grafana": "Grafana", "prometheus": "Prometheus", "jaeger": "Jaeger",
+         "argocd-application-controller": "Argo CD controller", "argocd-server": "Argo CD UI"}
+on = {f"k3s-{n}": [] for n in (1, 2, 3)}
+kept = {f"k3s-{n}": [] for n in (1, 2, 3)}
+for p in json.load(sys.stdin)["items"]:
+    labels, node = p["metadata"].get("labels", {}), p["spec"].get("nodeName")
+    if node not in on or p["metadata"].get("deletionTimestamp"):
+        continue
+    name = labels.get("app.kubernetes.io/name") or labels.get("app")
+    if name in tools:
+        kept[node].append(tools[name])
+    if p["metadata"]["name"] == primary:
+        on[node].append("PostgreSQL primary")
+    if labels.get("app") == "sales":
+        on[node].append("sales")
+on.setdefault(holder, []).insert(0, "virtual IP")
+kept["k3s-1"].append("kubectl talks to it")
+for n in on:
+    print(f"{n}: {chr(44).join(on[n]) or chr(45)}\n       keep alive for: {(chr(44) + chr(32)).join(kept[n]) or chr(45)}")
+best = min(("k3s-2", "k3s-3"), key=lambda n: len(kept[n]))
+print(f"Best node to kill: {best}. The full story needs the virtual IP and the PostgreSQL primary on it.")
+' "$(kubectl -n kube-system get lease plndr-svcs-lock -o jsonpath='{.spec.holderIdentity}')" "$(primary)"
+  ;;
+move-vip)
+  n=k3s-${1:?node number 1-3}
+  holder() { kubectl -n kube-system get lease plndr-svcs-lock -o jsonpath='{.spec.holderIdentity}'; }
+  for _ in 1 2 3 4 5 6 7 8; do
+    h=$(holder)
+    [[ "$h" == "$n" ]] && { echo "$(stamp) virtual IP on $n"; exit 0; }
+    echo "$(stamp) virtual IP on ${h:-nobody}, restarting its kube-vip"
+    [[ -n "$h" ]] && kubectl -n kube-system delete pod --field-selector "spec.nodeName=$h" -l "$(kubectl -n kube-system get ds kube-vip -o json \
+      | python3 -c 'import json,sys;print(",".join(f"{k}={v}" for k,v in json.load(sys.stdin)["spec"]["selector"]["matchLabels"].items()))')" >/dev/null
+    for _ in $(seq 30); do [[ "$(holder)" != "$h" && -n "$(holder)" ]] && break; sleep 1; done
+    kubectl -n kube-system rollout status ds/kube-vip --timeout=90s >/dev/null
+  done
+  echo "$(stamp) virtual IP is still on $(holder): run it again" >&2; exit 1
   ;;
 status)
   kubectl get nodes
